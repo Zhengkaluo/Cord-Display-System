@@ -74,12 +74,13 @@
             <h2>画面预览切换</h2>
           </div>
         </div>
-        <p class="field-note">自动运行时，音乐人演出照常匹配；曲目自然结束后可低频插播有效的豆子／活动内容。下面三个场景按钮只用于临时预览。</p>
+        <p class="field-note">自动运行时，音乐人演出会并入正在播放右侧；曲目自然结束后可低频插播有效的豆子／活动内容。下面的场景按钮只用于临时预览。</p>
         <div class="scene-buttons" aria-label="场景预览">
           <button type="button" data-control-mode="auto">恢复自动运行</button>
           <button type="button" data-scene-mode="now_playing">正在播放</button>
-          <button type="button" data-scene-mode="artist_notice">演出提示</button>
-          <button type="button" data-scene-mode="promotion">豆子 / 活动</button>
+          <button type="button" data-scene-mode="promotion">门店推荐</button>
+          <button type="button" data-scene-mode="store_event">门店活动</button>
+          <button type="button" data-scene-mode="ambient">门店宣传</button>
         </div>
         <p class="form-message" id="scene-message" role="status"></p>
         <form id="scheduler-form" class="scheduler-form">
@@ -94,7 +95,13 @@
             <label>同类最小间隔（分钟）<input name="insert_min_interval_minutes" type="number" min="0" max="120" step="1" value="20"></label>
             <label>每小时非音乐画面上限（%）<input name="non_music_hourly_max_percent" type="number" min="0" max="20" step="0.5" value="10"></label>
           </div>
-          <p class="field-note">只有上一首已接近结尾并自然停止或进入下一首时才触发；暂停和歌曲中段手动切歌不会插播。多条有效内容按优先级排序后轮换。</p>
+          <div class="triple-fields">
+            <label>中段插播最短曲长（秒）<input name="insert_min_song_seconds" type="number" min="0" max="86400" step="1" value="240"></label>
+            <label>中段触发进度（%）<input name="insert_at_percent" type="number" min="0" max="100" step="1" value="50"></label>
+            <label>中段素材停留（秒）<input name="insert_hold_seconds" type="number" min="1" max="3600" step="1" value="20"></label>
+          </div>
+          <p class="field-note">只有上一首已接近结尾并自然停止或进入下一首时才触发；暂停和歌曲中段手动切歌不会插播。系统会从有效的门店推荐／活动中随机混选且避免连续重复，优先级越高被选中的机会越大。</p>
+          <p class="field-note">中段插播参数本批只保存配置；实际触发、跨曲延续与安全降级将在 R9 开发。</p>
           <button class="primary-button" type="submit">保存插播规则</button>
           <p class="form-message" id="scheduler-message" role="status"></p>
         </form>
@@ -126,7 +133,52 @@
               从本机选择素材
               <input name="media_file" type="file" accept="image/png,image/jpeg,image/webp,image/gif,image/svg+xml,video/mp4,video/webm,video/quicktime,video/x-m4v">
             </label>
+            <div class="split-fields">
+              <label>素材比例
+                <select name="visual_aspect">
+                  <option value="1:1">1:1</option>
+                  <option value="3:4">3:4</option>
+                  <option value="4:3">4:3</option>
+                  <option value="2:3">2:3</option>
+                  <option value="9:16">9:16</option>
+                  <option value="9:19.5">9:19.5</option>
+                </select>
+              </label>
+              <label>素材尺寸
+                <select name="visual_size">
+                  <option value="small">小</option>
+                  <option value="medium">中（默认）</option>
+                  <option value="large">大</option>
+                  <option value="fill">铺满高度</option>
+                </select>
+              </label>
+            </div>
+            <div class="split-fields">
+              <label>右侧背景
+                <select name="right_bg_variant">
+                  <option value="dark">深色</option>
+                  <option value="bright">亮色</option>
+                </select>
+              </label>
+              <label>补边取色方式
+                <select name="bg_fill_mode">
+                  <option value="analogous">相近色</option>
+                  <option value="contrast">对比色</option>
+                </select>
+              </label>
+            </div>
+            <div class="split-fields">
+              <label>封面与底色冲突阈值
+                <input name="visual_bg_conflict_threshold" type="number" min="0" max="1" step="0.01" value="0.15">
+                <small class="field-help">越大越容易切换安全底色；0 基本关闭。建议保持 0.15。</small>
+              </label>
+              <label>全屏 cover 阈值
+                <input name="fullscreen_fit_threshold" type="number" min="0" max="1" step="0.01" value="0.05">
+                <small class="field-help">越大越倾向裁切铺满，越小越倾向完整显示并补边。已用于推荐／活动全屏画面，建议保持 0.05。</small>
+              </label>
+            </div>
             <p class="field-note">图片支持 PNG/JPG/WebP/GIF/SVG；视频支持 MP4/WebM/MOV/M4V，自动静音循环。</p>
+            <p class="field-note">比例、尺寸、右侧亮暗背景与补边取色方式会即时作用于播放页；相近色/对比色均由素材自动取色，取色失败时回退安全底色。本机素材会自动识别并切换到符合的白名单比例；不属于任何允许比例时会阻止保存。外部地址请人工确认。</p>
             <button class="primary-button" type="submit">保存左侧视觉</button>
             <p class="form-message" id="visual-message" role="status"></p>
           </form>
@@ -135,6 +187,33 @@
             <video id="visual-preview-video" muted loop playsinline></video>
           </div>
         </div>
+      </section>
+
+      <section class="card ambient-card">
+        <div class="section-heading">
+          <div>
+            <p class="eyebrow">AMBIENT MEDIA</p>
+            <h2>门店宣传素材</h2>
+          </div>
+        </div>
+        <form id="ambient-form">
+          <div class="split-fields">
+            <label>素材类型
+              <select name="ambient_media_type">
+                <option value="image">图片</option>
+                <option value="video">循环视频</option>
+              </select>
+            </label>
+            <label>素材地址<input name="ambient_media_url" maxlength="4096" placeholder="上传文件后自动填写，也可使用 https://…"></label>
+          </div>
+          <label>从本机选择素材<input name="ambient_media_file" type="file" accept="image/png,image/jpeg,image/webp,image/gif,image/svg+xml,video/mp4,video/webm,video/quicktime,video/x-m4v"></label>
+          <p class="field-note">门店宣传固定完整显示并自动补边；视频会静音循环。保存后将立即进入门店宣传，退出时恢复自动播放逻辑。</p>
+          <div class="form-actions">
+            <button class="primary-button" type="submit">保存并进入门店宣传</button>
+            <button type="button" id="exit-ambient">退出宣传并恢复自动</button>
+          </div>
+          <p class="form-message" id="ambient-message" role="status"></p>
+        </form>
       </section>
 
       <section class="card artist-events-card">
@@ -239,8 +318,14 @@
             </div>
             <label class="enabled-field"><input name="enabled" type="checkbox" checked> 启用</label>
           </div>
-          <div class="split-fields">
+          <div class="triple-fields">
             <label>后台名称<input name="name" maxlength="160" required placeholder="例如：九月埃塞俄比亚豆单"></label>
+            <label>展示场景
+              <select name="category">
+                <option value="promotion">门店推荐</option>
+                <option value="store_event">门店活动</option>
+              </select>
+            </label>
             <label>内容类型
               <select name="content_type">
                 <option value="bean">豆子</option>
@@ -252,7 +337,7 @@
             <label>图片地址（可选）<input name="image_url" maxlength="4096" placeholder="上传图片后自动填写，也可使用 https://…"></label>
             <label>从本机选择图片<input name="image_file" type="file" accept="image/png,image/jpeg,image/webp,image/gif,image/svg+xml"></label>
           </div>
-          <p class="field-note">配置图片后，电视端会像播放页封面一样在左侧方形视觉区展示，右侧仍显示下面的活动文字；建议使用正方形图片。</p>
+          <p class="field-note">配置图片后，电视端会按屏幕比例自动选择铺满裁切或完整显示并补边；推荐使用 16:9、16:10、9:16、4:3 或 3:4 素材。没有图片时使用下方文字生成品牌备用画面。</p>
           <div class="display-item-image-preview" id="display-item-image-preview" aria-label="内容图片预览">
             <span>未选择图片，使用抽象图案母版</span>
             <img alt="内容图片预览">
@@ -267,7 +352,7 @@
             <label>停止生效日期<input name="active_until" type="date"></label>
             <label>展示时长（秒）<input name="display_seconds" type="number" min="3" max="120" step="1" value="10"></label>
           </div>
-          <label>优先级<input name="priority" type="number" min="-100" max="100" step="1" value="0"></label>
+          <label>随机优先级<input name="priority" type="number" min="-100" max="100" step="1" value="0"><small class="field-help">数值越高，被随机选中的机会越大；同优先级机会相同。</small></label>
           <div class="form-actions">
             <button class="primary-button" type="submit">保存内容</button>
             <button type="button" id="cancel-display-item-edit">清空</button>

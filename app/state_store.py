@@ -6,6 +6,7 @@ import json
 import os
 import platform
 import queue
+import random
 import threading
 import time
 from collections import deque
@@ -16,7 +17,12 @@ from typing import Any, Callable
 
 PLAYBACK_STATUSES = {"playing", "paused", "stopped"}
 VISUAL_MODES = {"album_cover", "image", "video"}
-DISPLAY_MODES = {"now_playing", "artist_notice", "promotion"}
+VISUAL_ASPECTS = {"1:1", "3:4", "4:3", "2:3", "9:16", "9:19.5"}
+VISUAL_SIZES = {"small", "medium", "large", "fill"}
+RIGHT_BG_VARIANTS = {"dark", "bright"}
+BG_FILL_MODES = {"analogous", "contrast"}
+AMBIENT_MEDIA_TYPES = {"image", "video"}
+DISPLAY_MODES = {"now_playing", "promotion", "store_event", "ambient"}
 CONFIG_FIELDS = {
     "source_mode",
     "transition_ms",
@@ -25,6 +31,17 @@ CONFIG_FIELDS = {
     "insert_min_interval_minutes",
     "visual_mode",
     "visual_url",
+    "visual_aspect",
+    "visual_size",
+    "visual_bg_conflict_threshold",
+    "right_bg_variant",
+    "bg_fill_mode",
+    "fullscreen_fit_threshold",
+    "insert_min_song_seconds",
+    "insert_at_percent",
+    "insert_hold_seconds",
+    "ambient_media_url",
+    "ambient_media_type",
 }
 CONTENT_FIELDS = {
     "artist_notice": {
@@ -36,6 +53,15 @@ CONTENT_FIELDS = {
         "footer",
     },
     "promotion": {
+        "kind",
+        "eyebrow",
+        "title",
+        "details",
+        "callout",
+        "footer",
+        "image_url",
+    },
+    "store_event": {
         "kind",
         "eyebrow",
         "title",
@@ -72,7 +98,7 @@ def _track_id(track: dict[str, Any]) -> str:
 def initial_state() -> dict[str, Any]:
     now = _utc_now()
     return {
-        "schema_version": "1.0",
+        "schema_version": "1.3",
         "revision": 1,
         "updated_at": now,
         "track": {
@@ -120,6 +146,15 @@ def initial_state() -> dict[str, Any]:
                 "footer": "ASK THE BARISTA · WHILE AVAILABLE",
                 "image_url": "",
             },
+            "store_event": {
+                "kind": "event",
+                "eyebrow": "AT CORD",
+                "title": "STORE EVENT",
+                "details": "",
+                "callout": "",
+                "footer": "CORD COFFEE",
+                "image_url": "",
+            },
         },
         "config": {
             "source_mode": "mock",
@@ -129,6 +164,17 @@ def initial_state() -> dict[str, Any]:
             "insert_min_interval_minutes": 20,
             "visual_mode": "album_cover",
             "visual_url": "",
+            "visual_aspect": "1:1",
+            "visual_size": "medium",
+            "visual_bg_conflict_threshold": 0.15,
+            "right_bg_variant": "dark",
+            "bg_fill_mode": "analogous",
+            "fullscreen_fit_threshold": 0.05,
+            "insert_min_song_seconds": 240,
+            "insert_at_percent": 50,
+            "insert_hold_seconds": 20,
+            "ambient_media_url": "",
+            "ambient_media_type": "image",
         },
         "system": {
             "connection": "ok",
@@ -194,6 +240,70 @@ def _updated_config(config: dict[str, Any], patch: dict[str, Any]) -> dict[str, 
                 "visual_url must be an http(s) URL or a local /media/ path"
             )
         updated["visual_url"] = value
+    if "visual_aspect" in patch:
+        value = patch["visual_aspect"]
+        if value not in VISUAL_ASPECTS:
+            raise StateValidationError(
+                "visual_aspect must be 1:1, 3:4, 4:3, 2:3, 9:16, or 9:19.5"
+            )
+        updated["visual_aspect"] = value
+    if "visual_size" in patch:
+        value = patch["visual_size"]
+        if value not in VISUAL_SIZES:
+            raise StateValidationError("visual_size must be small, medium, large, or fill")
+        updated["visual_size"] = value
+    if "visual_bg_conflict_threshold" in patch:
+        value = patch["visual_bg_conflict_threshold"]
+        if isinstance(value, bool) or not isinstance(value, (int, float)) or not 0 <= value <= 1:
+            raise StateValidationError("visual_bg_conflict_threshold must be between 0 and 1")
+        updated["visual_bg_conflict_threshold"] = float(value)
+    if "right_bg_variant" in patch:
+        value = patch["right_bg_variant"]
+        if value not in RIGHT_BG_VARIANTS:
+            raise StateValidationError("right_bg_variant must be dark or bright")
+        updated["right_bg_variant"] = value
+    if "bg_fill_mode" in patch:
+        value = patch["bg_fill_mode"]
+        if value not in BG_FILL_MODES:
+            raise StateValidationError("bg_fill_mode must be analogous or contrast")
+        updated["bg_fill_mode"] = value
+    if "fullscreen_fit_threshold" in patch:
+        value = patch["fullscreen_fit_threshold"]
+        if isinstance(value, bool) or not isinstance(value, (int, float)) or not 0 <= value <= 1:
+            raise StateValidationError("fullscreen_fit_threshold must be between 0 and 1")
+        updated["fullscreen_fit_threshold"] = float(value)
+    if "insert_min_song_seconds" in patch:
+        value = patch["insert_min_song_seconds"]
+        if isinstance(value, bool) or not isinstance(value, (int, float)) or not 0 <= value <= 86400:
+            raise StateValidationError("insert_min_song_seconds must be between 0 and 86400")
+        updated["insert_min_song_seconds"] = float(value)
+    if "insert_at_percent" in patch:
+        value = patch["insert_at_percent"]
+        if isinstance(value, bool) or not isinstance(value, (int, float)) or not 0 <= value <= 100:
+            raise StateValidationError("insert_at_percent must be between 0 and 100")
+        updated["insert_at_percent"] = float(value)
+    if "insert_hold_seconds" in patch:
+        value = patch["insert_hold_seconds"]
+        if isinstance(value, bool) or not isinstance(value, (int, float)) or not 1 <= value <= 3600:
+            raise StateValidationError("insert_hold_seconds must be between 1 and 3600")
+        updated["insert_hold_seconds"] = float(value)
+    if "ambient_media_url" in patch:
+        value = patch["ambient_media_url"]
+        if not isinstance(value, str):
+            raise StateValidationError("ambient_media_url must be a string")
+        value = value.strip()
+        if len(value) > 4096:
+            raise StateValidationError("ambient_media_url is too long")
+        if value and not value.startswith(("/", "http://", "https://")):
+            raise StateValidationError(
+                "ambient_media_url must be an http(s) URL or a local /media/ path"
+            )
+        updated["ambient_media_url"] = value
+    if "ambient_media_type" in patch:
+        value = patch["ambient_media_type"]
+        if value not in AMBIENT_MEDIA_TYPES:
+            raise StateValidationError("ambient_media_type must be image or video")
+        updated["ambient_media_type"] = value
     return updated
 
 
@@ -229,11 +339,13 @@ class StateStore:
         config_path: Path | None = None,
         artist_event_matcher: Callable[[str], dict[str, Any] | None] | None = None,
         display_item_provider: Callable[[], list[dict[str, Any]]] | None = None,
+        randomizer: random.Random | None = None,
     ) -> None:
         self._state = initial_state()
         self._config_path = config_path
         self._artist_event_matcher = artist_event_matcher
         self._display_item_provider = display_item_provider
+        self._randomizer = randomizer or random.Random()
         self._lock = threading.RLock()
         self._subscribers: set[queue.Queue[dict[str, Any]]] = set()
         self._insert_timer: threading.Timer | None = None
@@ -378,9 +490,15 @@ class StateStore:
         mode = patch.get("mode")
         if control_mode == "manual" and mode not in DISPLAY_MODES:
             raise StateValidationError(
-                "mode must be now_playing, artist_notice, or promotion"
+                "mode must be now_playing, promotion, store_event, or ambient"
             )
         with self._lock:
+            if (
+                control_mode == "manual"
+                and mode == "ambient"
+                and not self._state["config"].get("ambient_media_url")
+            ):
+                raise StateValidationError("ambient_media_url is required before entering ambient mode")
             self._cancel_insert_timer_locked()
             display = copy.deepcopy(self._state["display"])
             display["control_mode"] = control_mode
@@ -394,7 +512,9 @@ class StateStore:
                 display["artist_event_id"] = None
                 display["display_item_id"] = None
                 display["display_item_name"] = ""
-                display["insert_source"] = "manual" if mode == "promotion" else None
+                display["insert_source"] = (
+                    "manual" if mode in {"promotion", "store_event", "ambient"} else None
+                )
                 display["insert_ends_at"] = None
                 display["insert_duration_seconds"] = None
                 display["matched_artist"] = ""
@@ -409,9 +529,9 @@ class StateStore:
             display = copy.deepcopy(self._state["display"])
             display.update(
                 {
-                    "mode": "artist_notice",
+                    "mode": "now_playing",
                     "control_mode": "manual",
-                    "active_insert": "artist_notice",
+                    "active_insert": None,
                     "artist_event_id": event.get("id"),
                     "display_item_id": None,
                     "display_item_name": "",
@@ -428,13 +548,16 @@ class StateStore:
     def preview_display_item(self, item: dict[str, Any]) -> dict[str, Any]:
         with self._lock:
             self._cancel_insert_timer_locked()
-            self._state["content"]["promotion"] = self._promotion_from_item(item)
+            mode = str(item.get("category") or "promotion")
+            if mode not in {"promotion", "store_event"}:
+                mode = "promotion"
+            self._state["content"][mode] = self._fullscreen_content_from_item(item)
             display = copy.deepcopy(self._state["display"])
             display.update(
                 {
-                    "mode": "promotion",
+                    "mode": mode,
                     "control_mode": "manual",
-                    "active_insert": "promotion",
+                    "active_insert": mode,
                     "artist_event_id": None,
                     "display_item_id": item.get("id"),
                     "display_item_name": str(item.get("name") or ""),
@@ -502,7 +625,7 @@ class StateStore:
         os.replace(temporary, self._config_path)
 
     @staticmethod
-    def _promotion_from_item(item: dict[str, Any]) -> dict[str, str]:
+    def _fullscreen_content_from_item(item: dict[str, Any]) -> dict[str, str]:
         return {
             "kind": str(item.get("content_type") or "bean"),
             "eyebrow": str(item.get("eyebrow") or ""),
@@ -557,7 +680,7 @@ class StateStore:
         display = self._state["display"]
         return (
             display.get("control_mode") == "auto"
-            and display.get("mode") == "promotion"
+            and display.get("mode") in {"promotion", "store_event"}
             and display.get("insert_source") == "scheduler"
         )
 
@@ -577,12 +700,18 @@ class StateStore:
         items = self._display_item_provider()
         if not items:
             return False
-        item_ids = [int(item["id"]) for item in items]
-        if self._last_display_item_id in item_ids:
-            index = (item_ids.index(self._last_display_item_id) + 1) % len(items)
-        else:
-            index = 0
-        item = items[index]
+        candidates = [
+            item for item in items if int(item["id"]) != self._last_display_item_id
+        ] or items
+        minimum_priority = min(int(item.get("priority") or 0) for item in candidates)
+        weights = [
+            1 + (int(item.get("priority") or 0) - minimum_priority) / 25
+            for item in candidates
+        ]
+        item = self._randomizer.choices(candidates, weights=weights, k=1)[0]
+        mode = str(item.get("category") or "promotion")
+        if mode not in {"promotion", "store_event"}:
+            mode = "promotion"
         duration = int(item.get("display_seconds") or 10)
 
         while self._hourly_inserts and now - self._hourly_inserts[0][0] >= 3600:
@@ -592,12 +721,12 @@ class StateStore:
         if hourly_budget <= 0 or used_seconds + duration > hourly_budget:
             return False
 
-        self._state["content"]["promotion"] = self._promotion_from_item(item)
+        self._state["content"][mode] = self._fullscreen_content_from_item(item)
         self._state["display"].update(
             {
-                "mode": "promotion",
+                "mode": mode,
                 "control_mode": "auto",
-                "active_insert": "promotion",
+                "active_insert": mode,
                 "artist_event_id": None,
                 "display_item_id": item.get("id"),
                 "display_item_name": str(item.get("name") or ""),
@@ -650,8 +779,8 @@ class StateStore:
             self._state["content"]["artist_notice"] = self._notice_from_event(event)
             display.update(
                 {
-                    "mode": "artist_notice",
-                    "active_insert": "artist_notice",
+                    "mode": "now_playing",
+                    "active_insert": None,
                     "artist_event_id": event.get("id"),
                     "display_item_id": None,
                     "display_item_name": "",

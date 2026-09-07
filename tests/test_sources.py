@@ -77,6 +77,144 @@ class SourceTestCase(unittest.TestCase):
         self.assertEqual(result.track, {"title": "Fallback track"})
         self.assertIn("MediaRemote: tool_missing", result.message)
 
+    def test_apple_music_timeline_is_supplemented_by_applescript(self) -> None:
+        class FakeSource:
+            def __init__(self, result: SourceResult) -> None:
+                self.result = result
+
+            def poll(self) -> SourceResult:
+                return self.result
+
+        mediaremote = FakeSource(
+            SourceResult(
+                connection="ok",
+                message="Reading Apple Music via macOS MediaRemote.",
+                track={
+                    "title": "Gypsy",
+                    "artist": "Fleetwood Mac",
+                    "app_name": "Apple Music",
+                    "cover_url": "data:image/jpeg;base64,primary",
+                    "position": None,
+                    "duration": 267.0,
+                    "position_accuracy": "unavailable",
+                },
+            )
+        )
+        applescript = FakeSource(
+            SourceResult(
+                connection="ok",
+                message="Reading Apple Music via AppleScript.",
+                track={
+                    "title": " Gypsy ",
+                    "artist": "fleetwood mac",
+                    "app_name": "Apple Music",
+                    "cover_url": "",
+                    "position": 131.5,
+                    "duration": 267.0,
+                    "position_accuracy": "reported",
+                },
+            )
+        )
+
+        result = MacOSNowPlayingSource(mediaremote, applescript).poll()
+
+        self.assertEqual(result.track["position"], 131.5)
+        self.assertEqual(result.track["position_accuracy"], "reported")
+        self.assertEqual(result.track["cover_url"], "data:image/jpeg;base64,primary")
+        self.assertIn("supplemented via AppleScript", result.message)
+
+    def test_apple_music_timeline_rejects_mismatched_track(self) -> None:
+        class FakeSource:
+            def __init__(self, result: SourceResult) -> None:
+                self.result = result
+
+            def poll(self) -> SourceResult:
+                return self.result
+
+        mediaremote_track = {
+            "title": "Gypsy",
+            "artist": "Fleetwood Mac",
+            "app_name": "Apple Music",
+            "position": None,
+            "position_accuracy": "unavailable",
+        }
+        source = MacOSNowPlayingSource(
+            FakeSource(SourceResult(connection="ok", track=mediaremote_track)),
+            FakeSource(
+                SourceResult(
+                    connection="ok",
+                    track={
+                        "title": "Ooo Baby Baby",
+                        "artist": "Smokey Robinson & The Miracles",
+                        "app_name": "Apple Music",
+                        "position": 42.0,
+                        "position_accuracy": "reported",
+                    },
+                )
+            ),
+        )
+
+        result = source.poll()
+
+        self.assertIsNone(result.track["position"])
+        self.assertEqual(result.track["position_accuracy"], "unavailable")
+
+    def test_non_apple_music_does_not_request_timeline_supplement(self) -> None:
+        class MediaRemoteSource:
+            name = "macos-mediaremote"
+
+            def poll(self) -> SourceResult:
+                return SourceResult(
+                    connection="ok",
+                    track={
+                        "title": "QQ track",
+                        "app_name": "QQ音乐",
+                        "position": None,
+                        "position_accuracy": "unavailable",
+                    },
+                )
+
+        class UnexpectedAppleScriptSource:
+            name = "macos-applescript"
+
+            def poll(self) -> SourceResult:
+                raise AssertionError("AppleScript should not run for QQ音乐")
+
+        result = MacOSNowPlayingSource(
+            MediaRemoteSource(), UnexpectedAppleScriptSource()
+        ).poll()
+
+        self.assertEqual(result.track["title"], "QQ track")
+        self.assertIsNone(result.track["position"])
+
+    def test_apple_music_keeps_primary_track_when_supplement_fails(self) -> None:
+        class FakeSource:
+            def __init__(self, result: SourceResult) -> None:
+                self.result = result
+
+            def poll(self) -> SourceResult:
+                return self.result
+
+        primary = SourceResult(
+            connection="ok",
+            message="primary",
+            track={
+                "title": "Gypsy",
+                "artist": "Fleetwood Mac",
+                "app_name": "Apple Music",
+                "position": None,
+                "position_accuracy": "unavailable",
+            },
+        )
+        result = MacOSNowPlayingSource(
+            FakeSource(primary),
+            FakeSource(SourceResult(connection="permission_or_runtime_error")),
+        ).poll()
+
+        self.assertEqual(result.connection, "ok")
+        self.assertEqual(result.message, "primary")
+        self.assertEqual(result.track, primary.track)
+
     def test_inactive_mediaremote_stops_last_track(self) -> None:
         class SequenceSource:
             name = "macos-mediaremote"

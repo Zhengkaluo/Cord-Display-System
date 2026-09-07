@@ -1,14 +1,21 @@
 from __future__ import annotations
 
+import random
 import unittest
 
 from app.state_store import StateStore
 
 
-def display_item(item_id: int, name: str, title: str) -> dict:
+def display_item(
+    item_id: int,
+    name: str,
+    title: str,
+    category: str = "promotion",
+) -> dict:
     return {
         "id": item_id,
         "name": name,
+        "category": category,
         "content_type": "bean",
         "eyebrow": "CORD UPDATE",
         "title": title,
@@ -24,9 +31,12 @@ class AutoInsertSchedulerTestCase(unittest.TestCase):
     def setUp(self) -> None:
         self.items = [
             display_item(1, "第一条", "FIRST"),
-            display_item(2, "第二条", "SECOND"),
+            display_item(2, "第二条", "SECOND", "store_event"),
         ]
-        self.store = StateStore(display_item_provider=lambda: self.items)
+        self.store = StateStore(
+            display_item_provider=lambda: self.items,
+            randomizer=random.Random(8),
+        )
         self.store.update_config(
             {
                 "auto_insert_enabled": True,
@@ -54,12 +64,13 @@ class AutoInsertSchedulerTestCase(unittest.TestCase):
     def test_natural_track_change_starts_insert_then_returns_to_latest_track(self) -> None:
         self._set_track("Track A", 95)
         inserted = self._set_track("Track B", 0)
-        self.assertEqual(inserted["display"]["mode"], "promotion")
+        self.assertIn(inserted["display"]["mode"], {"promotion", "store_event"})
         self.assertEqual(inserted["display"]["insert_source"], "scheduler")
-        self.assertEqual(inserted["display"]["display_item_id"], 1)
+        selected_id = inserted["display"]["display_item_id"]
+        self.assertIn(selected_id, {1, 2})
 
         during_insert = self._set_track("Track C", 12)
-        self.assertEqual(during_insert["display"]["display_item_id"], 1)
+        self.assertEqual(during_insert["display"]["display_item_id"], selected_id)
         returned = self.store.finish_scheduled_insert()
         self.assertEqual(returned["track"]["title"], "Track C")
         self.assertEqual(returned["display"]["mode"], "now_playing")
@@ -68,12 +79,18 @@ class AutoInsertSchedulerTestCase(unittest.TestCase):
     def test_content_rotates_after_each_eligible_natural_end(self) -> None:
         self._set_track("Track A", 99)
         first = self._set_track("Track B", 0)
-        self.assertEqual(first["display"]["display_item_id"], 1)
+        first_id = first["display"]["display_item_id"]
         self.store.finish_scheduled_insert()
 
         self._set_track("Track B", 99)
         second = self._set_track("Track C", 0)
-        self.assertEqual(second["display"]["display_item_id"], 2)
+        self.assertNotEqual(second["display"]["display_item_id"], first_id)
+        selected = next(item for item in self.items if item["id"] == second["display"]["display_item_id"])
+        self.assertEqual(second["display"]["mode"], selected["category"])
+        self.assertEqual(
+            second["content"][selected["category"]]["title"],
+            selected["title"],
+        )
 
     def test_pause_and_mid_track_skip_do_not_insert(self) -> None:
         self._set_track("Track A", 30)

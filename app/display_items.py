@@ -8,6 +8,7 @@ from typing import Any
 
 ITEM_FIELDS = {
     "name",
+    "category",
     "content_type",
     "eyebrow",
     "title",
@@ -23,6 +24,7 @@ ITEM_FIELDS = {
 }
 TEXT_FIELDS = ITEM_FIELDS - {"enabled", "priority", "display_seconds"}
 CONTENT_TYPES = {"bean", "event"}
+CATEGORIES = {"promotion", "store_event"}
 
 
 class DisplayItemValidationError(ValueError):
@@ -51,6 +53,7 @@ def _validated_item(payload: dict[str, Any], existing: dict[str, Any] | None = N
 
     item = {
         "name": "",
+        "category": "promotion",
         "content_type": "bean",
         "eyebrow": "NEW BEAN · CURRENT ROTATION",
         "title": "",
@@ -78,8 +81,12 @@ def _validated_item(payload: dict[str, Any], existing: dict[str, Any] | None = N
         if len(value) > max_length:
             raise DisplayItemValidationError(f"{field} is too long")
         item[field] = value
+    if existing is None and "category" not in payload:
+        item["category"] = "store_event" if item["content_type"] == "event" else "promotion"
     if item["content_type"] not in CONTENT_TYPES:
         raise DisplayItemValidationError("content_type must be bean or event")
+    if item["category"] not in CATEGORIES:
+        raise DisplayItemValidationError("category must be promotion or store_event")
     if item["image_url"] and not item["image_url"].startswith(("/media/", "http://", "https://")):
         raise DisplayItemValidationError(
             "image_url must be an http(s) URL or a local /media/ path"
@@ -129,6 +136,7 @@ class DisplayItemStore:
                 CREATE TABLE IF NOT EXISTS display_items (
                     id INTEGER PRIMARY KEY AUTOINCREMENT,
                     name TEXT NOT NULL,
+                    category TEXT NOT NULL DEFAULT 'promotion',
                     content_type TEXT NOT NULL,
                     eyebrow TEXT NOT NULL DEFAULT '',
                     title TEXT NOT NULL,
@@ -154,8 +162,15 @@ class DisplayItemStore:
                 connection.execute(
                     "ALTER TABLE display_items ADD COLUMN image_url TEXT NOT NULL DEFAULT ''"
                 )
+            if "category" not in columns:
+                connection.execute(
+                    "ALTER TABLE display_items ADD COLUMN category TEXT NOT NULL DEFAULT 'promotion'"
+                )
+                connection.execute(
+                    "UPDATE display_items SET category = 'store_event' WHERE content_type = 'event'"
+                )
             connection.execute(
-                "CREATE INDEX IF NOT EXISTS display_items_active_idx ON display_items(enabled, active_from, active_until, priority)"
+                "CREATE INDEX IF NOT EXISTS display_items_category_active_idx ON display_items(category, enabled, active_from, active_until, priority)"
             )
             connection.execute(
                 "CREATE TABLE IF NOT EXISTS app_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)"
@@ -190,10 +205,10 @@ class DisplayItemStore:
             cursor = connection.execute(
                 """
                 INSERT INTO display_items (
-                    name, content_type, eyebrow, title, details, callout, footer, image_url,
+                    name, category, content_type, eyebrow, title, details, callout, footer, image_url,
                     active_from, active_until, enabled, priority, display_seconds,
                     created_at, updated_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (*self._database_values(item), now, now),
             )
@@ -210,7 +225,7 @@ class DisplayItemStore:
             connection.execute(
                 """
                 UPDATE display_items SET
-                    name = ?, content_type = ?, eyebrow = ?, title = ?, details = ?,
+                    name = ?, category = ?, content_type = ?, eyebrow = ?, title = ?, details = ?,
                     callout = ?, footer = ?, image_url = ?, active_from = ?, active_until = ?,
                     enabled = ?, priority = ?, display_seconds = ?, updated_at = ?
                 WHERE id = ?
@@ -242,6 +257,9 @@ class DisplayItemStore:
             created = self.create(
                 {
                     "name": name,
+                    "category": (
+                        "store_event" if content.get("kind") == "event" else "promotion"
+                    ),
                     "content_type": content.get("kind") if content.get("kind") in CONTENT_TYPES else "bean",
                     "eyebrow": str(content.get("eyebrow") or ""),
                     "title": title,
@@ -262,6 +280,7 @@ class DisplayItemStore:
     def _database_values(item: dict[str, Any]) -> tuple[Any, ...]:
         return (
             item["name"],
+            item["category"],
             item["content_type"],
             item["eyebrow"],
             item["title"],
@@ -281,6 +300,7 @@ class DisplayItemStore:
         return {
             "id": int(row["id"]),
             "name": row["name"],
+            "category": row["category"],
             "content_type": row["content_type"],
             "eyebrow": row["eyebrow"],
             "title": row["title"],

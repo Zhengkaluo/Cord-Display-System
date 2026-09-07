@@ -48,7 +48,8 @@
 - QQ音乐 11.8.1 已实测可提供曲名、音乐人、专辑、时长、播放状态和 JPEG 封面；
 - QQ音乐当前未发布可持续更新的 elapsedTime，因此进度会标记为 unavailable，不能假装精确；
 - 网易云和其他播放器只要出现在控制中心即可走相同入口，但仍需逐一实测字段完整度；
-- Apple Music、Spotify 保留 `osascript -l JavaScript` 的直接降级路径；
+- Apple Music、Spotify 保留 `osascript -l JavaScript` 的直接降级路径；当 MediaRemote 已取得 Apple Music 曲目信息但未发布可靠实时位置时，系统会核对曲名和音乐人，再仅用 AppleScript 补充 position，保留 MediaRemote 的封面及其他主数据；
+- Apple Music 的时间线补充需要 macOS 授予运行服务的终端或 Python 控制“音乐”的自动化权限；拒绝权限时仍可显示 MediaRemote 已取得的信息，但自然曲终不能依赖缺失的 position；
 - MediaRemote 属于非公开系统接口，macOS 大版本升级后必须重新验收；
 - 项目内工具通过 `scripts/setup-macos-mediaremote.sh` 固定版本安装，不修改系统 Homebrew。
 
@@ -62,5 +63,5 @@
 
 ## 实机验收状态
 
-- macOS：已完成 Apple Music 与 QQ音乐 11.8.1 真实字段验收（曲名、音乐人、专辑、状态、时长、JPEG 封面），并在 display/admin 联调通过；QQ音乐不发布精确 position 为已知限制；网易云待实机验证。
+- macOS：已完成 Apple Music 与 QQ音乐 11.8.1 真实字段验收（曲名、音乐人、专辑、状态、时长、JPEG 封面），并在 display/admin 联调通过；Apple Music 已实测可在 MediaRemote 无可靠位置时由 AppleScript 补得 reported position；QQ音乐不发布精确 position 为已知限制；网易云待实机验证。
 - Windows：SMTC 采集已实机跑通（曲名、音乐人、专辑、状态、封面正常显示，脚本本身提供 position/duration，随播放器而定）；三星门店屏实机全屏验收待部署轮完成。

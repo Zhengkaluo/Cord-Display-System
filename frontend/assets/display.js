@@ -1,8 +1,29 @@
 const scenes = [...document.querySelectorAll("[data-scene]")];
 const visualPanels = [...document.querySelectorAll("[data-visual-panel]")];
 const connections = [...document.querySelectorAll("[data-connection]")];
-const promotionScene = document.querySelector('[data-scene="promotion"]');
-const promotionImage = document.querySelector("[data-promotion-image]");
+const musicScene = document.querySelector('[data-scene="now_playing"]');
+const artistNotice = document.querySelector("[data-artist-notice]");
+const fullscreenScenes = [...document.querySelectorAll("[data-fullscreen-scene]")];
+const colorFill = window.CORDColorFill;
+const fullscreenFit = window.CORDFullscreenFit;
+const VISUAL_ASPECT_RATIOS = {
+  "1:1": 1,
+  "3:4": 3 / 4,
+  "4:3": 4 / 3,
+  "2:3": 2 / 3,
+  "9:16": 9 / 16,
+  "9:19.5": 9 / 19.5,
+};
+const VISUAL_SIZE_HEIGHTS = {
+  small: 55,
+  medium: 72,
+  large: 88,
+  fill: 100,
+};
+let visualBackgroundSignature = "";
+let visualBackgroundRequest = 0;
+let fullscreenBackgroundRequest = 0;
+let latestState = null;
 
 function setText(selector, value, fallback = "—") {
   document.querySelectorAll(selector).forEach((element) => {
@@ -20,6 +41,21 @@ function setLines(selector, value, fallback = "—") {
   });
 }
 
+function setScopedText(scope, selector, value, fallback = "—") {
+  const element = scope.querySelector(selector);
+  if (element) element.textContent = value || fallback;
+}
+
+function setScopedLines(scope, selector, value, fallback = "—") {
+  const element = scope.querySelector(selector);
+  if (!element) return;
+  element.replaceChildren();
+  String(value || fallback).split(/\r?\n/).forEach((line, index) => {
+    if (index) element.append(document.createElement("br"));
+    element.append(document.createTextNode(line));
+  });
+}
+
 function formatTime(value) {
   if (!Number.isFinite(value) || value < 0) return "—:—";
   const seconds = Math.floor(value);
@@ -34,16 +70,72 @@ function setConnection(status) {
   });
 }
 
+function resetVisualBackground(state = "fallback") {
+  visualPanels.forEach((panel) => {
+    panel.style.setProperty("--visual-fill-color", colorFill?.SAFE_KHAKI || "#D9C486");
+    panel.classList.remove("is-safe-bg");
+    panel.dataset.fillState = state;
+    panel.dataset.fillColor = colorFill?.SAFE_KHAKI || "#D9C486";
+  });
+}
+
+async function updateVisualBackground(url, mediaType, config) {
+  const mode = colorFill?.getFillMode("now_playing", config) || "analogous";
+  const thresholdValue = Number(config.visual_bg_conflict_threshold);
+  const threshold = Number.isFinite(thresholdValue) ? thresholdValue : 0.15;
+  const signature = `${mediaType}:${url}|${mode}|${threshold}`;
+  if (signature === visualBackgroundSignature) return;
+  visualBackgroundSignature = signature;
+  const request = ++visualBackgroundRequest;
+  resetVisualBackground(url ? "sampling" : "fallback");
+  if (!url || !colorFill) return;
+
+  const sample = await colorFill.sampleMediaColor(url, mediaType);
+  if (request !== visualBackgroundRequest) return;
+  const resolved = colorFill.resolveVisualBackground(sample, {
+    mode,
+    threshold,
+    defaultBackground: colorFill.SAFE_KHAKI,
+  });
+  visualPanels.forEach((panel) => {
+    panel.style.setProperty("--visual-fill-color", resolved.color);
+    panel.classList.toggle("is-safe-bg", resolved.conflict);
+    panel.dataset.fillState = resolved.fallback
+      ? "fallback"
+      : (resolved.conflict ? "safe" : "sampled");
+    panel.dataset.fillMode = resolved.mode;
+    panel.dataset.fillColor = resolved.color;
+  });
+}
+
 function renderVisual(state) {
   const track = state.track || {};
   const config = state.config || {};
   const mode = config.visual_mode || "album_cover";
   const customUrl = String(config.visual_url || "");
   const useVideo = mode === "video" && customUrl;
-
   const imageUrl = mode === "image" ? customUrl : String(track.cover_url || "");
+  const configuredAspect = String(config.visual_aspect || "1:1");
+  const aspect = mode === "album_cover" || !VISUAL_ASPECT_RATIOS[configuredAspect]
+    ? "1:1"
+    : configuredAspect;
+  const size = VISUAL_SIZE_HEIGHTS[config.visual_size] ? config.visual_size : "medium";
+  const height = VISUAL_SIZE_HEIGHTS[size];
+  const width = height * VISUAL_ASPECT_RATIOS[aspect];
+  const panelPadding = size === "fill" ? 0 : (size === "large" ? 2 : 4);
+  const panelWidth = `clamp(24vw, calc(${width}vh + ${panelPadding * 2}vw), 68vw)`;
+
+  musicScene.style.setProperty("--visual-panel-width", panelWidth);
+  musicScene.style.setProperty("--visual-panel-padding", `${panelPadding}vw`);
+  musicScene.style.setProperty("--visual-height", `${height}vh`);
+  musicScene.style.setProperty("--visual-width", `${width}vh`);
+  musicScene.style.setProperty("--visual-aspect", aspect.replace(":", " / "));
+  musicScene.dataset.visualAspect = aspect;
+  musicScene.dataset.visualSize = size;
+
   visualPanels.forEach((panel) => {
     const art = panel.querySelector("[data-visual-art]");
+    const image = panel.querySelector("[data-visual-image]");
     const video = panel.querySelector("[data-visual-video]");
     panel.classList.toggle("is-video", useVideo);
     panel.setAttribute(
@@ -59,13 +151,126 @@ function renderVisual(state) {
       return;
     }
     video.pause();
-    art.style.backgroundImage = imageUrl ? `url(${JSON.stringify(imageUrl)})` : "";
+    if (image.getAttribute("src") !== imageUrl) {
+      if (imageUrl) image.src = imageUrl;
+      else image.removeAttribute("src");
+    }
     art.classList.toggle("has-cover", Boolean(imageUrl));
+  });
+  updateVisualBackground(useVideo ? customUrl : imageUrl, useVideo ? "video" : "image", config);
+}
+
+function applyFullscreenFit(scene) {
+  const media = scene.querySelector("[data-fullscreen-video]:not([hidden]), [data-fullscreen-image]:not([hidden])");
+  const panel = scene.querySelector("[data-fullscreen-panel]");
+  if (!media || !panel || !fullscreenFit) return;
+  const isVideo = media.tagName === "VIDEO";
+  const mediaWidth = isVideo ? media.videoWidth : media.naturalWidth;
+  const mediaHeight = isVideo ? media.videoHeight : media.naturalHeight;
+  const result = fullscreenFit.resolveFit(
+    mediaWidth,
+    mediaHeight,
+    window.innerWidth,
+    window.innerHeight,
+    scene._fitThreshold,
+    scene.dataset.scene === "ambient"
+  );
+  panel.style.setProperty("--fullscreen-object-fit", result.fit);
+  panel.dataset.fit = result.fit;
+  panel.dataset.aspectDifference = result.difference === null
+    ? "unknown"
+    : result.difference.toFixed(4);
+  scene.classList.toggle("is-contain", result.fit === "contain");
+  scene.classList.toggle("is-cover", result.fit === "cover");
+}
+
+async function updateFullscreenBackground(scene, url, mediaType, config) {
+  const panel = scene.querySelector("[data-fullscreen-panel]");
+  if (!panel) return;
+  const mode = colorFill?.getFillMode(scene.dataset.scene, config) || "analogous";
+  const signature = `${mediaType}:${url}|${mode}`;
+  if (panel.dataset.backgroundSignature === signature) return;
+  panel.dataset.backgroundSignature = signature;
+  const request = ++fullscreenBackgroundRequest;
+  panel.dataset.backgroundRequest = String(request);
+  panel.style.setProperty("--fullscreen-fill-color", colorFill?.SAFE_KHAKI || "#D9C486");
+  panel.dataset.fillState = url ? "sampling" : "fallback";
+  if (!url || !colorFill) return;
+
+  const sample = await colorFill.sampleMediaColor(url, mediaType);
+  if (panel.dataset.backgroundRequest !== String(request)) return;
+  const resolved = colorFill.resolveVisualBackground(sample, {
+    mode,
+    threshold: 0,
+    defaultBackground: colorFill.SAFE_KHAKI,
+  });
+  panel.style.setProperty("--fullscreen-fill-color", resolved.color);
+  panel.dataset.fillState = resolved.fallback ? "fallback" : "sampled";
+  panel.dataset.fillMode = resolved.mode;
+  panel.dataset.fillColor = resolved.color;
+}
+
+function renderFullscreenScene(scene, content, config, options = {}) {
+  const image = scene.querySelector("[data-fullscreen-image]");
+  const video = scene.querySelector("[data-fullscreen-video]");
+  const fallback = scene.querySelector("[data-fullscreen-fallback]");
+  const url = String(content.image_url || "");
+  const mediaType = options.mediaType === "video" ? "video" : "image";
+  const useVideo = Boolean(url) && mediaType === "video" && video;
+  const hasMedia = Boolean(url);
+  scene._fitThreshold = Number(config.fullscreen_fit_threshold ?? 0.05);
+  scene.classList.toggle("has-media", hasMedia);
+  if (fallback) fallback.hidden = hasMedia;
+
+  setScopedText(scene, "[data-fullscreen-eyebrow]", content.eyebrow, "CORD UPDATE");
+  setScopedLines(scene, "[data-fullscreen-title]", content.title, "CORD");
+  setScopedLines(scene, "[data-fullscreen-details]", content.details, "");
+  setScopedText(scene, "[data-fullscreen-callout]", content.callout, "");
+  setScopedText(scene, "[data-fullscreen-footer]", content.footer, "CORD COFFEE");
+
+  if (video) {
+    video.hidden = !useVideo;
+    if (!useVideo) video.pause();
+  }
+  image.hidden = !hasMedia || useVideo;
+
+  const media = useVideo ? video : image;
+  if (hasMedia && media) {
+    const loadedEvent = useVideo ? "loadedmetadata" : "load";
+    media.addEventListener(loadedEvent, () => applyFullscreenFit(scene), { once: true });
+    if (media.getAttribute("src") !== url) {
+      media.src = url;
+      if (useVideo) media.load();
+    }
+    applyFullscreenFit(scene);
+    if (useVideo) media.play().catch(() => {});
+  } else {
+    const panel = scene.querySelector("[data-fullscreen-panel]");
+    if (panel) {
+      panel.dataset.fit = "fallback";
+      panel.dataset.aspectDifference = "unknown";
+    }
+    scene.classList.remove("is-contain", "is-cover");
+  }
+  updateFullscreenBackground(scene, url, mediaType, config);
+}
+
+function renderFullscreenScenes(state) {
+  const config = state.config || {};
+  fullscreenScenes.forEach((scene) => {
+    const mode = scene.dataset.scene;
+    if (mode === "ambient") {
+      renderFullscreenScene(scene, {
+        image_url: config.ambient_media_url || "",
+      }, config, { mediaType: config.ambient_media_type || "image" });
+      return;
+    }
+    renderFullscreenScene(scene, state.content?.[mode] || {}, config, { mediaType: "image" });
   });
 }
 
 function renderScene(mode, transitionMs) {
-  const safeMode = ["now_playing", "artist_notice", "promotion"].includes(mode)
+  const safeMode = ["now_playing", "promotion", "store_event", "ambient"].includes(mode)
     ? mode
     : "now_playing";
   document.documentElement.style.setProperty("--transition-ms", `${transitionMs}ms`);
@@ -77,9 +282,9 @@ function renderScene(mode, transitionMs) {
 }
 
 function render(state) {
+  latestState = state;
   const track = state.track || {};
   const notice = state.content?.artist_notice || {};
-  const promotion = state.content?.promotion || {};
   setText("[data-track-title]", track.title, "No track information");
   setText("[data-track-artist]", track.artist);
   setText("[data-track-album]", track.album, "Unknown album");
@@ -95,18 +300,10 @@ function render(state) {
   setText("[data-notice-venue]", notice.venue, "VENUE TBA");
   setText("[data-notice-city]", notice.city, "CITY TBA");
   setText("[data-notice-footer]", notice.footer, "UPCOMING PERFORMANCE");
-
-  setText("[data-promotion-eyebrow]", promotion.eyebrow, "CORD UPDATE");
-  setLines("[data-promotion-title]", promotion.title, "CORD");
-  setLines("[data-promotion-details]", promotion.details, "");
-  setText("[data-promotion-callout]", promotion.callout, "Ask the barista");
-  setText("[data-promotion-footer]", promotion.footer, "CORD COFFEE");
-  const promotionImageUrl = String(promotion.image_url || "");
-  promotionScene.classList.toggle("has-image", Boolean(promotionImageUrl));
-  if (promotionImage.getAttribute("src") !== promotionImageUrl) {
-    if (promotionImageUrl) promotionImage.src = promotionImageUrl;
-    else promotionImage.removeAttribute("src");
-  }
+  const hasArtistNotice = Boolean(state.display?.artist_event_id);
+  artistNotice.hidden = !hasArtistNotice;
+  musicScene.classList.toggle("has-artist-notice", hasArtistNotice);
+  musicScene.classList.toggle("is-right-bright", state.config?.right_bg_variant === "bright");
 
   const duration = Number(track.duration);
   const position = Number(track.position);
@@ -118,6 +315,7 @@ function render(state) {
   });
 
   renderVisual(state);
+  renderFullscreenScenes(state);
   renderScene(state.display?.mode, Number(state.config?.transition_ms ?? 750));
 }
 
@@ -136,3 +334,11 @@ function connectEvents() {
 
 loadInitialState().catch(() => setConnection("offline"));
 connectEvents();
+
+let resizeFrame = 0;
+window.addEventListener("resize", () => {
+  window.cancelAnimationFrame(resizeFrame);
+  resizeFrame = window.requestAnimationFrame(() => {
+    if (latestState) renderFullscreenScenes(latestState);
+  });
+});

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import tempfile
 import unittest
+import sqlite3
 from datetime import date
 from pathlib import Path
 
@@ -34,6 +35,8 @@ class DisplayItemStoreTestCase(unittest.TestCase):
                 "priority": 8,
             }
         )
+        self.assertEqual(bean["category"], "promotion")
+        self.assertEqual(event["category"], "store_event")
         self.assertEqual([item["id"] for item in self.store.list()], [event["id"], bean["id"]])
 
         updated = self.store.update(bean["id"], {"callout": "Available on filter"})
@@ -76,6 +79,8 @@ class DisplayItemStoreTestCase(unittest.TestCase):
             )
         with self.assertRaises(DisplayItemValidationError):
             self.store.create({"name": "错误时长", "title": "INVALID", "display_seconds": 2})
+        with self.assertRaises(DisplayItemValidationError):
+            self.store.create({"name": "错误分类", "title": "INVALID", "category": "unknown"})
 
     def test_image_item_can_omit_text_title(self) -> None:
         item = self.store.create(
@@ -110,6 +115,53 @@ class DisplayItemStoreTestCase(unittest.TestCase):
         self.assertTrue(self.store.delete(migrated["id"]))
         self.assertIsNone(self.store.migrate_legacy_promotion(legacy))
         self.assertEqual(self.store.list(), [])
+
+    def test_existing_database_adds_category_without_losing_rows(self) -> None:
+        self.temporary.cleanup()
+        self.temporary = tempfile.TemporaryDirectory()
+        database_path = Path(self.temporary.name) / "legacy.db"
+        with sqlite3.connect(database_path) as connection:
+            connection.execute(
+                """
+                CREATE TABLE display_items (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    name TEXT NOT NULL,
+                    content_type TEXT NOT NULL,
+                    eyebrow TEXT NOT NULL DEFAULT '',
+                    title TEXT NOT NULL,
+                    details TEXT NOT NULL DEFAULT '',
+                    callout TEXT NOT NULL DEFAULT '',
+                    footer TEXT NOT NULL DEFAULT '',
+                    image_url TEXT NOT NULL DEFAULT '',
+                    active_from TEXT NOT NULL DEFAULT '',
+                    active_until TEXT NOT NULL DEFAULT '',
+                    enabled INTEGER NOT NULL DEFAULT 1,
+                    priority INTEGER NOT NULL DEFAULT 0,
+                    display_seconds INTEGER NOT NULL DEFAULT 10,
+                    created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL
+                )
+                """
+            )
+            connection.execute(
+                """
+                INSERT INTO display_items (
+                    name, content_type, title, created_at, updated_at
+                ) VALUES ('旧豆单', 'bean', 'BEAN', '2026-09-01', '2026-09-01')
+                """
+            )
+            connection.execute(
+                """
+                INSERT INTO display_items (
+                    name, content_type, title, created_at, updated_at
+                ) VALUES ('旧活动', 'event', 'EVENT', '2026-09-01', '2026-09-01')
+                """
+            )
+
+        self.store = DisplayItemStore(database_path)
+        items = {item["name"]: item for item in self.store.list()}
+        self.assertEqual(items["旧豆单"]["category"], "promotion")
+        self.assertEqual(items["旧活动"]["category"], "store_event")
 
 
 if __name__ == "__main__":

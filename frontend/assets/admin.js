@@ -10,6 +10,8 @@ const visualPreviewVideo = document.querySelector("#visual-preview-video");
 const sceneMessage = document.querySelector("#scene-message");
 const schedulerForm = document.querySelector("#scheduler-form");
 const schedulerMessage = document.querySelector("#scheduler-message");
+const ambientForm = document.querySelector("#ambient-form");
+const ambientMessage = document.querySelector("#ambient-message");
 const artistEventForm = document.querySelector("#artist-event-form");
 const eventMessage = document.querySelector("#event-message");
 const eventTableBody = document.querySelector("#event-table-body");
@@ -25,12 +27,21 @@ const playlist = [
   { title: "People Everywhere (Still Alive)", artist: "Khruangbin", album: "The Universe Smiles Upon You", duration: 472 },
   { title: "A Walk", artist: "Tycho", album: "Dive", duration: 316 },
 ];
+const VISUAL_ASPECT_RATIOS = {
+  "1:1": 1,
+  "3:4": 3 / 4,
+  "4:3": 4 / 3,
+  "2:3": 2 / 3,
+  "9:16": 9 / 16,
+  "9:19.5": 9 / 19.5,
+};
 
 let latestState = null;
 let playlistIndex = 0;
 let formInitialized = false;
 let visualFormInitialized = false;
 let schedulerFormInitialized = false;
+let ambientFormInitialized = false;
 let artistEvents = [];
 let displayItems = [];
 let displayItemPreviewObjectUrl = "";
@@ -45,6 +56,71 @@ function formatTime(value) {
   if (!Number.isFinite(value)) return "—";
   const seconds = Math.floor(value);
   return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
+}
+
+function greatestCommonDivisor(left, right) {
+  let a = Math.abs(Math.round(left));
+  let b = Math.abs(Math.round(right));
+  while (b) {
+    [a, b] = [b, a % b];
+  }
+  return a || 1;
+}
+
+function formatAspectRatio(width, height) {
+  const divisor = greatestCommonDivisor(width, height);
+  return `${Math.round(width) / divisor}:${Math.round(height) / divisor}`;
+}
+
+function resolveVisualAspectDimensions(width, height, selectedAspect) {
+  const actual = width / height;
+  const matches = Object.entries(VISUAL_ASPECT_RATIOS)
+    .map(([aspect, expected]) => ({
+      aspect,
+      difference: Math.abs(actual - expected) / expected,
+    }))
+    .sort((left, right) => left.difference - right.difference);
+  const matchedAspect = matches[0]?.difference <= 0.03 ? matches[0].aspect : "";
+  const actualLabel = matchedAspect || formatAspectRatio(width, height);
+
+  if (!matchedAspect) {
+    throw new Error(`素材实际宽高比为 ${actualLabel}，不符合允许的比例。请选择 1:1、3:4、4:3、2:3、9:16 或 9:19.5 的素材。`);
+  }
+
+  return {
+    actualLabel,
+    matchedAspect,
+    previousAspect: selectedAspect,
+    changed: selectedAspect !== matchedAspect,
+  };
+}
+
+function mediaFileDimensions(file) {
+  return new Promise((resolve, reject) => {
+    const objectUrl = URL.createObjectURL(file);
+    const isVideo = file.type.startsWith("video/") || /\.(m4v|mov|mp4|webm)$/i.test(file.name);
+    const media = document.createElement(isVideo ? "video" : "img");
+    if (isVideo) media.preload = "metadata";
+    const cleanup = () => URL.revokeObjectURL(objectUrl);
+    const succeed = () => {
+      const width = isVideo ? media.videoWidth : media.naturalWidth;
+      const height = isVideo ? media.videoHeight : media.naturalHeight;
+      cleanup();
+      if (!width || !height) reject(new Error("无法读取素材尺寸，请换一个文件。"));
+      else resolve({ width, height });
+    };
+    media.addEventListener(isVideo ? "loadedmetadata" : "load", succeed, { once: true });
+    media.addEventListener("error", () => {
+      cleanup();
+      reject(new Error("无法读取素材尺寸，请换一个文件。"));
+    }, { once: true });
+    media.src = objectUrl;
+  });
+}
+
+async function resolveVisualAspect(file, selectedAspect) {
+  const { width, height } = await mediaFileDimensions(file);
+  return resolveVisualAspectDimensions(width, height, selectedAspect);
 }
 
 function renderVisualPreview(mode, visualUrl, track = {}) {
@@ -93,6 +169,9 @@ function render(state) {
   } else if (state.display?.control_mode === "auto") {
     eventMatchStatus.textContent = `自动匹配：${track.artist || "当前音乐人"} 未命中有效演出，显示普通播放界面。`;
     eventMatchStatus.classList.remove("has-match");
+  } else if (state.display?.artist_event_id) {
+    eventMatchStatus.textContent = `手动预览：${state.display.matched_artist || track.artist || "音乐人"} 的演出信息已并入正在播放右侧。`;
+    eventMatchStatus.classList.add("has-match");
   } else {
     eventMatchStatus.textContent = `当前为手动预览：${state.display?.mode || "—"}。完成后请恢复自动匹配。`;
     eventMatchStatus.classList.remove("has-match");
@@ -123,13 +202,27 @@ function render(state) {
   if (!visualFormInitialized) {
     visualForm.elements.visual_mode.value = visualMode;
     visualForm.elements.visual_url.value = visualUrl;
+    visualForm.elements.visual_aspect.value = state.config?.visual_aspect || "1:1";
+    visualForm.elements.visual_size.value = state.config?.visual_size || "medium";
+    visualForm.elements.visual_bg_conflict_threshold.value = state.config?.visual_bg_conflict_threshold ?? 0.15;
+    visualForm.elements.right_bg_variant.value = state.config?.right_bg_variant || "dark";
+    visualForm.elements.bg_fill_mode.value = state.config?.bg_fill_mode || "analogous";
+    visualForm.elements.fullscreen_fit_threshold.value = state.config?.fullscreen_fit_threshold ?? 0.05;
     visualFormInitialized = true;
   }
   if (!schedulerFormInitialized) {
     schedulerForm.elements.auto_insert_enabled.checked = Boolean(state.config?.auto_insert_enabled);
     schedulerForm.elements.insert_min_interval_minutes.value = state.config?.insert_min_interval_minutes ?? 20;
     schedulerForm.elements.non_music_hourly_max_percent.value = state.config?.non_music_hourly_max_percent ?? 10;
+    schedulerForm.elements.insert_min_song_seconds.value = state.config?.insert_min_song_seconds ?? 240;
+    schedulerForm.elements.insert_at_percent.value = state.config?.insert_at_percent ?? 50;
+    schedulerForm.elements.insert_hold_seconds.value = state.config?.insert_hold_seconds ?? 20;
     schedulerFormInitialized = true;
+  }
+  if (!ambientFormInitialized) {
+    ambientForm.elements.ambient_media_type.value = state.config?.ambient_media_type || "image";
+    ambientForm.elements.ambient_media_url.value = state.config?.ambient_media_url || "";
+    ambientFormInitialized = true;
   }
   renderVisualPreview(visualMode, visualUrl, track);
 }
@@ -174,9 +267,13 @@ visualForm.addEventListener("submit", async (event) => {
   let mode = visualForm.elements.visual_mode.value;
   let visualUrl = visualForm.elements.visual_url.value.trim();
   const file = visualForm.elements.media_file.files[0];
+  let aspectResolution = null;
 
   try {
     if (file) {
+      visualMessage.textContent = "正在检查素材比例…";
+      aspectResolution = await resolveVisualAspect(file, visualForm.elements.visual_aspect.value);
+      visualForm.elements.visual_aspect.value = aspectResolution.matchedAspect;
       visualMessage.textContent = "正在上传素材…";
       const uploadResponse = await fetch("/api/media", {
         method: "PUT",
@@ -202,11 +299,39 @@ visualForm.addEventListener("submit", async (event) => {
     await postJSON("/api/config", {
       visual_mode: mode,
       visual_url: visualUrl,
+      visual_aspect: visualForm.elements.visual_aspect.value,
+      visual_size: visualForm.elements.visual_size.value,
+      visual_bg_conflict_threshold: Number(visualForm.elements.visual_bg_conflict_threshold.value),
+      right_bg_variant: visualForm.elements.right_bg_variant.value,
+      bg_fill_mode: visualForm.elements.bg_fill_mode.value,
+      fullscreen_fit_threshold: Number(visualForm.elements.fullscreen_fit_threshold.value),
     });
-    visualMessage.textContent = mode === "album_cover"
-      ? "已切换为跟随专辑封面。"
-      : "左侧视觉已更新。";
+    if (mode === "album_cover") {
+      visualMessage.textContent = "已切换为跟随专辑封面。";
+    } else if (aspectResolution?.changed) {
+      visualMessage.textContent = `左侧视觉已更新。素材实际宽高比为 ${aspectResolution.actualLabel}，与原所选 ${aspectResolution.previousAspect} 不符，已自动调整为 ${aspectResolution.matchedAspect}。`;
+    } else {
+      visualMessage.textContent = aspectResolution
+        ? `左侧视觉已更新。素材实际宽高比为 ${aspectResolution.actualLabel}。`
+        : "左侧视觉已更新。";
+    }
     visualForm.elements.media_file.value = "";
+  } catch (error) {
+    visualMessage.textContent = error.message;
+  }
+});
+
+visualForm.elements.media_file.addEventListener("change", async () => {
+  const file = visualForm.elements.media_file.files[0];
+  if (!file) return;
+  const selectedAspect = visualForm.elements.visual_aspect.value;
+  visualMessage.textContent = "正在识别素材比例…";
+  try {
+    const resolution = await resolveVisualAspect(file, selectedAspect);
+    visualForm.elements.visual_aspect.value = resolution.matchedAspect;
+    visualMessage.textContent = resolution.changed
+      ? `素材实际宽高比为 ${resolution.actualLabel}，与原所选 ${selectedAspect} 不符，已自动调整为 ${resolution.matchedAspect}。`
+      : `素材实际宽高比为 ${resolution.actualLabel}，与所选比例一致。`;
   } catch (error) {
     visualMessage.textContent = error.message;
   }
@@ -244,10 +369,62 @@ schedulerForm.addEventListener("submit", async (event) => {
       auto_insert_enabled: schedulerForm.elements.auto_insert_enabled.checked,
       insert_min_interval_minutes: Number(schedulerForm.elements.insert_min_interval_minutes.value || 0),
       non_music_hourly_max_percent: Number(schedulerForm.elements.non_music_hourly_max_percent.value || 0),
+      insert_min_song_seconds: Number(schedulerForm.elements.insert_min_song_seconds.value || 0),
+      insert_at_percent: Number(schedulerForm.elements.insert_at_percent.value || 0),
+      insert_hold_seconds: Number(schedulerForm.elements.insert_hold_seconds.value || 0),
     });
     schedulerMessage.textContent = "曲间插播规则已保存。";
   } catch (error) {
     schedulerMessage.textContent = error.message;
+  }
+});
+
+ambientForm.addEventListener("submit", async (event) => {
+  event.preventDefault();
+  let mediaType = ambientForm.elements.ambient_media_type.value;
+  let mediaUrl = ambientForm.elements.ambient_media_url.value.trim();
+  const file = ambientForm.elements.ambient_media_file.files[0];
+  try {
+    if (file) {
+      ambientMessage.textContent = "正在上传门店宣传素材…";
+      const uploadResponse = await fetch("/api/media", {
+        method: "PUT",
+        headers: {
+          "Content-Type": file.type || "application/octet-stream",
+          "X-Filename": encodeURIComponent(file.name),
+        },
+        body: file,
+      });
+      const upload = await uploadResponse.json();
+      if (!uploadResponse.ok) {
+        throw new Error(upload.error || `upload failed: ${uploadResponse.status}`);
+      }
+      mediaType = upload.media_type;
+      mediaUrl = upload.url;
+      ambientForm.elements.ambient_media_type.value = mediaType;
+      ambientForm.elements.ambient_media_url.value = mediaUrl;
+    }
+    await postJSON("/api/config", {
+      ambient_media_type: mediaType,
+      ambient_media_url: mediaUrl,
+    });
+    if (!mediaUrl) {
+      throw new Error("请先选择门店宣传素材，或填写素材地址。");
+    }
+    await postJSON("/api/display", { mode: "ambient", control_mode: "manual" });
+    ambientForm.elements.ambient_media_file.value = "";
+    ambientMessage.textContent = "门店宣传素材已保存并进入全屏播放。";
+  } catch (error) {
+    ambientMessage.textContent = error.message;
+  }
+});
+
+document.querySelector("#exit-ambient").addEventListener("click", async () => {
+  try {
+    await postJSON("/api/display", { control_mode: "auto" });
+    ambientMessage.textContent = "已退出门店宣传并恢复自动运行。";
+  } catch (error) {
+    ambientMessage.textContent = error.message;
   }
 });
 
@@ -414,6 +591,7 @@ function resetDisplayItemForm() {
   displayItemForm.reset();
   displayItemForm.elements.id.value = "";
   displayItemForm.elements.enabled.checked = true;
+  displayItemForm.elements.category.value = "promotion";
   displayItemForm.elements.content_type.value = "bean";
   displayItemForm.elements.eyebrow.value = "NEW BEAN · CURRENT ROTATION";
   displayItemForm.elements.footer.value = "ASK THE BARISTA · WHILE AVAILABLE";
@@ -460,7 +638,9 @@ function renderDisplayItems() {
     const name = document.createElement("strong");
     name.textContent = record.name;
     const type = document.createElement("small");
-    type.textContent = record.content_type === "event" ? "门店活动" : "豆子";
+    const categoryLabel = record.category === "store_event" ? "门店活动" : "门店推荐";
+    const typeLabel = record.content_type === "event" ? "活动内容" : "豆子";
+    type.textContent = `${categoryLabel} · ${typeLabel}`;
     nameCell.append(name, type);
 
     const contentCell = document.createElement("td");

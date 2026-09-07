@@ -174,6 +174,10 @@ class FlowRequestHandler(BaseHTTPRequestHandler):
                 state = self.server.state_store.update_content("promotion", payload)
                 self._json_response(HTTPStatus.OK, state)
                 return
+            if path == "/api/content/store_event":
+                state = self.server.state_store.update_content("store_event", payload)
+                self._json_response(HTTPStatus.OK, state)
+                return
             if path == "/api/artist-events":
                 event = self.server.artist_events.create(payload)
                 self.server.state_store.refresh_artist_match()
@@ -223,7 +227,17 @@ class FlowRequestHandler(BaseHTTPRequestHandler):
                 if not event:
                     self._json_response(HTTPStatus.NOT_FOUND, {"error": "artist event not found"})
                     return
-                self.server.state_store.refresh_artist_match()
+                display = self.server.state_store.snapshot()["display"]
+                is_active_manual_preview = (
+                    display.get("control_mode") == "manual"
+                    and display.get("artist_event_id") == event["id"]
+                )
+                if is_active_manual_preview and event["enabled"]:
+                    self.server.state_store.preview_artist_event(event)
+                elif is_active_manual_preview:
+                    self.server.state_store.update_display({"control_mode": "auto"})
+                else:
+                    self.server.state_store.refresh_artist_match()
                 self._json_response(HTTPStatus.OK, event)
                 return
             item_match = re.fullmatch(r"/api/display-items/(\d+)", path)
@@ -233,6 +247,15 @@ class FlowRequestHandler(BaseHTTPRequestHandler):
                 if not item:
                     self._json_response(HTTPStatus.NOT_FOUND, {"error": "display item not found"})
                     return
+                display = self.server.state_store.snapshot()["display"]
+                is_active_manual_preview = (
+                    display.get("control_mode") == "manual"
+                    and display.get("display_item_id") == item["id"]
+                )
+                if is_active_manual_preview and item["enabled"]:
+                    self.server.state_store.preview_display_item(item)
+                elif is_active_manual_preview:
+                    self.server.state_store.update_display({"control_mode": "auto"})
                 self._json_response(HTTPStatus.OK, item)
                 return
             self._json_response(HTTPStatus.NOT_FOUND, {"error": "not found"})
@@ -247,20 +270,29 @@ class FlowRequestHandler(BaseHTTPRequestHandler):
         path = urlparse(self.path).path
         event_match = re.fullmatch(r"/api/artist-events/(\d+)", path)
         if event_match:
-            deleted = self.server.artist_events.delete(int(event_match.group(1)))
+            event_id = int(event_match.group(1))
+            deleted = self.server.artist_events.delete(event_id)
             if not deleted:
                 self._json_response(HTTPStatus.NOT_FOUND, {"error": "artist event not found"})
                 return
-            self.server.state_store.refresh_artist_match()
+            display = self.server.state_store.snapshot()["display"]
+            if display.get("artist_event_id") == event_id:
+                self.server.state_store.update_display({"control_mode": "auto"})
+            else:
+                self.server.state_store.refresh_artist_match()
             self._json_response(HTTPStatus.OK, {"ok": True})
             return
 
         item_match = re.fullmatch(r"/api/display-items/(\d+)", path)
         if item_match:
-            deleted = self.server.display_items.delete(int(item_match.group(1)))
+            item_id = int(item_match.group(1))
+            deleted = self.server.display_items.delete(item_id)
             if not deleted:
                 self._json_response(HTTPStatus.NOT_FOUND, {"error": "display item not found"})
                 return
+            display = self.server.state_store.snapshot()["display"]
+            if display.get("display_item_id") == item_id:
+                self.server.state_store.update_display({"control_mode": "auto"})
             self._json_response(HTTPStatus.OK, {"ok": True})
             return
 

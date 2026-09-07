@@ -246,7 +246,7 @@ class MacOSAppleScriptSource:
 
 
 class MacOSNowPlayingSource:
-    """System-wide MediaRemote with AppleScript fallback for Music and Spotify."""
+    """MediaRemote primary data with targeted AppleScript supplementation."""
 
     name = "macos-system"
 
@@ -262,7 +262,28 @@ class MacOSNowPlayingSource:
     def poll(self) -> SourceResult:
         system_result = self.mediaremote.poll()
         if system_result.track:
-            self._last_track = dict(system_result.track)
+            track = dict(system_result.track)
+            if _needs_apple_music_timeline(track):
+                supplemental_result = self.applescript.poll()
+                supplemental_track = supplemental_result.track
+                if (
+                    supplemental_track
+                    and _same_track(track, supplemental_track)
+                    and _has_reported_position(supplemental_track)
+                ):
+                    track["position"] = supplemental_track["position"]
+                    track["position_accuracy"] = "reported"
+                    if track.get("duration") is None:
+                        track["duration"] = supplemental_track.get("duration")
+                    system_result = SourceResult(
+                        connection=system_result.connection,
+                        message=(
+                            f"{system_result.message} "
+                            "Timeline position supplemented via AppleScript."
+                        ),
+                        track=track,
+                    )
+            self._last_track = track
             return system_result
 
         fallback_result = self.applescript.poll()
@@ -293,6 +314,41 @@ class MacOSNowPlayingSource:
             message="No active system Now Playing item, Apple Music, or Spotify track.",
             track=inactive_track,
         )
+
+
+def _needs_apple_music_timeline(track: dict[str, Any]) -> bool:
+    app_name = str(track.get("app_name") or "").strip().casefold()
+    return app_name in {"apple music", "music"} and not _has_reported_position(track)
+
+
+def _has_reported_position(track: dict[str, Any]) -> bool:
+    return (
+        _non_negative_number(track.get("position")) is not None
+        and track.get("position_accuracy") == "reported"
+    )
+
+
+def _same_track(primary: dict[str, Any], supplemental: dict[str, Any]) -> bool:
+    if not _needs_apple_music_identity(primary) or not _needs_apple_music_identity(
+        supplemental
+    ):
+        return False
+    primary_title = _identity_text(primary.get("title"))
+    supplemental_title = _identity_text(supplemental.get("title"))
+    if not primary_title or primary_title != supplemental_title:
+        return False
+    primary_artist = _identity_text(primary.get("artist"))
+    supplemental_artist = _identity_text(supplemental.get("artist"))
+    return not primary_artist or not supplemental_artist or primary_artist == supplemental_artist
+
+
+def _needs_apple_music_identity(track: dict[str, Any]) -> bool:
+    app_name = str(track.get("app_name") or "").strip().casefold()
+    return app_name in {"apple music", "music"}
+
+
+def _identity_text(value: Any) -> str:
+    return " ".join(str(value or "").split()).casefold()
 
 
 def find_nowplaying_cli() -> Path | None:

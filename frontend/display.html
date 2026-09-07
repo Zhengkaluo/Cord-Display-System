@@ -11,7 +11,10 @@
     <main class="display-stage" aria-live="polite">
       <section class="scene music-scene is-active" data-scene="now_playing" aria-label="正在播放">
         <div class="music-visual" data-visual-panel>
-          <div class="visual-art" data-visual-art><span>CORD</span></div>
+          <div class="visual-art" data-visual-art>
+            <img data-visual-image alt="当前播放视觉">
+            <span>CORD</span>
+          </div>
           <video data-visual-video muted loop playsinline></video>
         </div>
         <div class="music-copy">
@@ -24,6 +27,18 @@
             <p class="artist" data-track-artist>—</p>
             <p class="album" data-track-album>—</p>
           </div>
+          <aside class="artist-notice-inline" data-artist-notice aria-label="演出提示" hidden>
+            <div class="artist-notice-heading">
+              <p class="eyebrow" data-notice-eyebrow>ARTIST IN TOWN</p>
+              <strong data-notice-date>SEP 12</strong>
+            </div>
+            <div class="artist-notice-meta">
+              <p><span>TIME</span><strong data-notice-time>20:00</strong></p>
+              <p><span>VENUE</span><strong data-notice-venue>HOU LIVE</strong></p>
+              <p><span>CITY</span><strong data-notice-city>SHENZHEN</strong></p>
+            </div>
+            <p class="artist-notice-footer" data-notice-footer>UPCOMING PERFORMANCE · VERIFIED LISTING</p>
+          </aside>
           <div class="playing-card">
             <span>PLAYING IN CORD</span>
             <strong data-playback-status>WAITING</strong>
@@ -34,57 +49,51 @@
         </div>
       </section>
 
-      <section class="scene notice-scene" data-scene="artist_notice" aria-label="演出提示" aria-hidden="true">
-        <div class="music-visual" data-visual-panel>
-          <div class="visual-art" data-visual-art><span>CORD</span></div>
-          <video data-visual-video muted loop playsinline></video>
-        </div>
-        <div class="notice-copy">
-          <div class="scene-topline">
-            <p class="eyebrow">NOW PLAYING · CORD SOUND</p>
-            <span class="connection-pill" data-connection>CONNECTING</span>
-          </div>
-          <div class="notice-track">
-            <h1 data-track-title>—</h1>
-            <p><strong data-track-artist>—</strong><span data-track-album>—</span></p>
-          </div>
-          <div class="notice-rule"></div>
-          <div class="event-copy">
-            <p class="eyebrow" data-notice-eyebrow>ARTIST IN TOWN</p>
-            <h2 data-notice-date>SEP 12</h2>
-            <div class="event-meta">
-              <p><span>TIME</span><strong data-notice-time>20:00</strong></p>
-              <p><span>VENUE</span><strong data-notice-venue>HOU LIVE</strong></p>
-              <p><span>CITY</span><strong data-notice-city>SHENZHEN</strong></p>
+      <section class="scene fullscreen-scene" data-scene="promotion" data-fullscreen-scene aria-label="门店推荐" aria-hidden="true">
+        <div class="fullscreen-media-shell" data-fullscreen-panel>
+          <img class="fullscreen-media" data-fullscreen-image alt="门店推荐图片">
+          <div class="fullscreen-fallback" data-fullscreen-fallback>
+            <img src="/assets/cord-logo-light-khaki.svg" alt="CORD">
+            <div>
+              <p class="eyebrow" data-fullscreen-eyebrow>NEW BEAN · CURRENT ROTATION</p>
+              <h1 data-fullscreen-title>Ethiopia<br>Guji</h1>
+              <p data-fullscreen-details>JASMINE · BERGAMOT<br>BLACK TEA · HONEY</p>
+              <p class="fullscreen-callout" data-fullscreen-callout>Available on filter</p>
             </div>
+            <footer><span data-fullscreen-footer>ASK THE BARISTA · WHILE AVAILABLE</span><span data-revision>REV —</span></footer>
           </div>
-          <footer class="scene-footer"><span data-notice-footer>UPCOMING PERFORMANCE · VERIFIED LISTING</span><span data-revision>REV —</span></footer>
         </div>
       </section>
 
-      <section class="scene promotion-scene" data-scene="promotion" aria-label="豆子或门店活动" aria-hidden="true">
-        <div class="music-visual promotion-visual">
-          <img class="promotion-image" data-promotion-image alt="豆子或门店活动图片">
-        </div>
-        <div class="promotion-copy">
-          <div class="brand-mark"><img src="/assets/cord-logo-light-khaki.svg" alt="CORD"></div>
-          <div class="promotion-main">
-            <p class="eyebrow" data-promotion-eyebrow>NEW BEAN · CURRENT ROTATION</p>
-            <h1 data-promotion-title>Ethiopia<br>Guji</h1>
-            <p class="promotion-details" data-promotion-details>JASMINE · BERGAMOT<br>BLACK TEA · HONEY</p>
-            <p class="promotion-callout" data-promotion-callout>Available on filter</p>
+      <section class="scene fullscreen-scene" data-scene="store_event" data-fullscreen-scene aria-label="门店活动" aria-hidden="true">
+        <div class="fullscreen-media-shell" data-fullscreen-panel>
+          <img class="fullscreen-media" data-fullscreen-image alt="门店活动图片">
+          <div class="fullscreen-fallback" data-fullscreen-fallback>
+            <img src="/assets/cord-logo-light-khaki.svg" alt="CORD">
+            <div>
+              <p class="eyebrow" data-fullscreen-eyebrow>AT CORD</p>
+              <h1 data-fullscreen-title>STORE EVENT</h1>
+              <p data-fullscreen-details></p>
+              <p class="fullscreen-callout" data-fullscreen-callout></p>
+            </div>
+            <footer><span data-fullscreen-footer>CORD COFFEE</span><span data-revision>REV —</span></footer>
           </div>
-          <footer class="scene-footer"><span data-promotion-footer>ASK THE BARISTA · WHILE AVAILABLE</span><span data-revision>REV —</span></footer>
         </div>
-        <div class="promotion-art" aria-hidden="true">
-          <div class="orbit orbit-one"></div>
-          <div class="orbit orbit-two"></div>
-          <div class="bean bean-one"></div>
-          <div class="bean bean-two"></div>
-          <p>CORD<br>SINGLE ORIGIN</p>
+      </section>
+
+      <section class="scene fullscreen-scene ambient-scene" data-scene="ambient" data-fullscreen-scene aria-label="门店宣传" aria-hidden="true">
+        <div class="fullscreen-media-shell" data-fullscreen-panel>
+          <img class="fullscreen-media" data-fullscreen-image alt="门店宣传图片">
+          <video class="fullscreen-media" data-fullscreen-video muted loop playsinline></video>
+          <div class="fullscreen-fallback ambient-fallback" data-fullscreen-fallback>
+            <img src="/assets/cord-logo-light-khaki.svg" alt="CORD">
+            <p>AMBIENT MEDIA NOT CONFIGURED</p>
+          </div>
         </div>
       </section>
     </main>
+    <script src="/assets/color-fill.js" defer></script>
+    <script src="/assets/fullscreen-fit.js" defer></script>
     <script src="/assets/display.js" defer></script>
   </body>
 </html>
