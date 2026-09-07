@@ -18,7 +18,8 @@ from typing import Any, Callable
 PLAYBACK_STATUSES = {"playing", "paused", "stopped"}
 VISUAL_MODES = {"album_cover", "image", "video"}
 VISUAL_ASPECTS = {"1:1", "3:4", "4:3", "2:3", "9:16", "9:19.5"}
-VISUAL_SIZES = {"small", "medium", "large", "fill"}
+VISUAL_SIZES = {"mini", "tiny", "small", "medium", "large", "fill"}
+VISUAL_FRAMES = {"none", "light", "dark"}
 RIGHT_BG_VARIANTS = {"dark", "bright"}
 BG_FILL_MODES = {"analogous", "contrast"}
 AMBIENT_MEDIA_TYPES = {"image", "video"}
@@ -33,6 +34,7 @@ CONFIG_FIELDS = {
     "visual_url",
     "visual_aspect",
     "visual_size",
+    "visual_frame",
     "visual_bg_conflict_threshold",
     "right_bg_variant",
     "bg_fill_mode",
@@ -166,6 +168,7 @@ def initial_state() -> dict[str, Any]:
             "visual_url": "",
             "visual_aspect": "1:1",
             "visual_size": "medium",
+            "visual_frame": "none",
             "visual_bg_conflict_threshold": 0.15,
             "right_bg_variant": "dark",
             "bg_fill_mode": "analogous",
@@ -250,8 +253,13 @@ def _updated_config(config: dict[str, Any], patch: dict[str, Any]) -> dict[str, 
     if "visual_size" in patch:
         value = patch["visual_size"]
         if value not in VISUAL_SIZES:
-            raise StateValidationError("visual_size must be small, medium, large, or fill")
+            raise StateValidationError("visual_size must be mini, tiny, small, medium, large, or fill")
         updated["visual_size"] = value
+    if "visual_frame" in patch:
+        value = patch["visual_frame"]
+        if value not in VISUAL_FRAMES:
+            raise StateValidationError("visual_frame must be none, light, or dark")
+        updated["visual_frame"] = value
     if "visual_bg_conflict_threshold" in patch:
         value = patch["visual_bg_conflict_threshold"]
         if isinstance(value, bool) or not isinstance(value, (int, float)) or not 0 <= value <= 1:

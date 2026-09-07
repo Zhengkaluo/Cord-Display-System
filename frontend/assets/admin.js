@@ -204,6 +204,7 @@ function render(state) {
     visualForm.elements.visual_url.value = visualUrl;
     visualForm.elements.visual_aspect.value = state.config?.visual_aspect || "1:1";
     visualForm.elements.visual_size.value = state.config?.visual_size || "medium";
+    visualForm.elements.visual_frame.value = state.config?.visual_frame || "none";
     visualForm.elements.visual_bg_conflict_threshold.value = state.config?.visual_bg_conflict_threshold ?? 0.15;
     visualForm.elements.right_bg_variant.value = state.config?.right_bg_variant || "dark";
     visualForm.elements.bg_fill_mode.value = state.config?.bg_fill_mode || "analogous";
@@ -301,6 +302,7 @@ visualForm.addEventListener("submit", async (event) => {
       visual_url: visualUrl,
       visual_aspect: visualForm.elements.visual_aspect.value,
       visual_size: visualForm.elements.visual_size.value,
+      visual_frame: visualForm.elements.visual_frame.value,
       visual_bg_conflict_threshold: Number(visualForm.elements.visual_bg_conflict_threshold.value),
       right_bg_variant: visualForm.elements.right_bg_variant.value,
       bg_fill_mode: visualForm.elements.bg_fill_mode.value,

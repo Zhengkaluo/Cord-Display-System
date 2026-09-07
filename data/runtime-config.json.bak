@@ -1,0 +1,50 @@
+{
+  "config": {
+    "source_mode": "auto",
+    "transition_ms": 750,
+    "non_music_hourly_max_percent": 10.0,
+    "auto_insert_enabled": true,
+    "insert_min_interval_minutes": 20.0,
+    "visual_mode": "album_cover",
+    "visual_url": "",
+    "visual_aspect": "1:1",
+    "visual_size": "medium",
+    "visual_bg_conflict_threshold": 0.15,
+    "right_bg_variant": "dark",
+    "bg_fill_mode": "analogous",
+    "fullscreen_fit_threshold": 0.05,
+    "insert_min_song_seconds": 240,
+    "insert_at_percent": 50,
+    "insert_hold_seconds": 20,
+    "ambient_media_url": "",
+    "ambient_media_type": "image"
+  },
+  "content": {
+    "artist_notice": {
+      "eyebrow": "ARTIST IN TOWN",
+      "date_label": "SEP 12",
+      "time_label": "20:00",
+      "venue": "HOU LIVE",
+      "city": "SHENZHEN",
+      "footer": "UPCOMING PERFORMANCE · VERIFIED LISTING"
+    },
+    "promotion": {
+      "kind": "bean",
+      "eyebrow": "NEW BEAN · CURRENT ROTATION",
+      "title": "Ethiopia\nGuji",
+      "details": "JASMINE · BERGAMOT\nBLACK TEA · HONEY",
+      "callout": "Available on filter",
+      "footer": "ASK THE BARISTA · WHILE AVAILABLE",
+      "image_url": ""
+    },
+    "store_event": {
+      "kind": "event",
+      "eyebrow": "AT CORD",
+      "title": "STORE EVENT",
+      "details": "",
+      "callout": "",
+      "footer": "CORD COFFEE",
+      "image_url": ""
+    }
+  }
+}

@@ -10,8 +10,10 @@
   --visual-safe-bg: #2d3130;
   --visual-safe-light-bg: var(--cream);
   --visual-fill-color: var(--visual-panel-bg);
-  --visual-panel-width: 48.5vw;
-  --visual-panel-padding: 4vw;
+  --visual-panel-width: 40vw;
+  --visual-frame-light: var(--cream);
+  --visual-frame-dark: var(--ink);
+  --visual-panel-padding: 0vw;
   --visual-height: 72vh;
   --visual-width: 72vh;
   --visual-aspect: 1 / 1;
@@ -133,6 +135,21 @@
 
 .visual-art.has-cover img {
   display: block;
+}
+
+/* R6.1 画廊边框：仅在 data-frame=light/dark 时呈现，装裱层不影响取色 */
+.visual-art[data-frame="light"] {
+  border: 0.6vh solid var(--visual-frame-light);
+  padding: 0.6vh;
+  background: var(--visual-frame-light);
+  box-shadow: 0 3vh 7vh rgba(4, 0, 0, 0.28);
+}
+
+.visual-art[data-frame="dark"] {
+  border: 0.6vh solid var(--visual-frame-dark);
+  padding: 0.6vh;
+  background: var(--visual-frame-dark);
+  box-shadow: 0 3vh 7vh rgba(4, 0, 0, 0.4);
 }
 
 .visual-art span {

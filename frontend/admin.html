@@ -146,11 +146,23 @@
               </label>
               <label>素材尺寸
                 <select name="visual_size">
+                  <option value="mini">最小</option>
+                  <option value="tiny">更小</option>
                   <option value="small">小</option>
                   <option value="medium">中（默认）</option>
                   <option value="large">大</option>
                   <option value="fill">铺满高度</option>
                 </select>
+              </label>
+            </div>
+            <div class="split-fields">
+              <label>画廊边框
+                <select name="visual_frame">
+                  <option value="none">无</option>
+                  <option value="light">浅色卡纸</option>
+                  <option value="dark">深色相框</option>
+                </select>
+                <small class="field-help">仅「跟随专辑封面」时生效；素材尺寸为「铺满高度」时不显示边框；自定义图片／视频不加边框。</small>
               </label>
             </div>
             <div class="split-fields">

@@ -15,6 +15,8 @@ const VISUAL_ASPECT_RATIOS = {
   "9:19.5": 9 / 19.5,
 };
 const VISUAL_SIZE_HEIGHTS = {
+  mini: 30,
+  tiny: 42,
   small: 55,
   medium: 72,
   large: 88,
@@ -122,16 +124,21 @@ function renderVisual(state) {
   const size = VISUAL_SIZE_HEIGHTS[config.visual_size] ? config.visual_size : "medium";
   const height = VISUAL_SIZE_HEIGHTS[size];
   const width = height * VISUAL_ASPECT_RATIOS[aspect];
-  const panelPadding = size === "fill" ? 0 : (size === "large" ? 2 : 4);
-  const panelWidth = `clamp(24vw, calc(${width}vh + ${panelPadding * 2}vw), 68vw)`;
 
-  musicScene.style.setProperty("--visual-panel-width", panelWidth);
-  musicScene.style.setProperty("--visual-panel-padding", `${panelPadding}vw`);
+  // R6.1：左栏改为定宽背景板，宽度不再随素材变化，右侧信息区宽度随之固定。
+  // 素材按 visual_size 的高度在板内居中缩放，档位越小四周留白越多。
+  musicScene.style.setProperty("--visual-panel-padding", "0vw");
   musicScene.style.setProperty("--visual-height", `${height}vh`);
   musicScene.style.setProperty("--visual-width", `${width}vh`);
   musicScene.style.setProperty("--visual-aspect", aspect.replace(":", " / "));
   musicScene.dataset.visualAspect = aspect;
   musicScene.dataset.visualSize = size;
+
+  // R6.1：画廊边框——仅 album_cover 且非 fill 档、visual_frame 非 none 时生效；自定义 image/video 不加。
+  const frameOption = String(config.visual_frame || "none");
+  const frame = (mode === "album_cover" && size !== "fill" && frameOption !== "none")
+    ? frameOption
+    : "none";
 
   visualPanels.forEach((panel) => {
     const art = panel.querySelector("[data-visual-art]");
@@ -142,6 +149,7 @@ function renderVisual(state) {
       "aria-label",
       useVideo ? "自定义循环视频" : (mode === "image" ? "自定义图片" : "专辑封面")
     );
+    if (art) art.dataset.frame = frame;
     if (useVideo) {
       if (video.getAttribute("src") !== customUrl) {
         video.src = customUrl;
@@ -307,7 +315,12 @@ function render(state) {
 
   const duration = Number(track.duration);
   const position = Number(track.position);
-  const progress = Number.isFinite(duration) && duration > 0 && Number.isFinite(position)
+  // 进度条兜底：QQ音乐 SMTC 对部分曲目（长曲/VIP/切歌瞬间）会上报错误的 duration，
+  // 常表现为 position 超过 duration。此时判为不可靠时长，进度条不画满、退化为不确定态（0），
+  // 待 SMTC 修正 duration 后自然恢复，避免个别脏数据把进度条 clamp 成 100% 假装播完。
+  const durationReliable = Number.isFinite(duration) && duration > 0
+    && Number.isFinite(position) && position <= duration + 2;
+  const progress = durationReliable
     ? Math.max(0, Math.min(100, (position / duration) * 100))
     : 0;
   document.querySelectorAll("[data-progress]").forEach((bar) => {

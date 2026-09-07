@@ -12,6 +12,21 @@
 
 ## [Unreleased]
 
+### Added — 2026-09-07
+- 完成 R6.1 左侧视觉增强代码与本机验收：左栏改为定宽背景板（`--visual-panel-width` 固定 40vw），素材按 `visual_size` 在板内居中缩放、右侧信息区宽度随之固定不再随档位变化；新增可选画廊边框 `visual_frame`(`none`/`light` 浅色卡纸/`dark` 深色相框)，仅 `album_cover` 且非 `fill` 档生效、自定义 image/video 不加、边框为装裱层不参与取色。同步改动 `state_store.py`(VISUAL_FRAMES 校验集+字段+默认+校验)、`display.js`(renderVisual 定宽与边框判定)、`display.css`(定宽变量+两套边框样式)、`admin.html`(画廊边框下拉+生效规则提示)、`admin.js`(读写)。44 项测试逻辑断言全过（余 WinError 32 为既有测试清理缺陷，非本次引入）；JS 语法检查通过；服务实测 `visual_frame` 默认 none、light/dark 接受、非法值返回 422。经用户在真实 windows-smtc 源下操作验收通过，R6.1 已完成（结束日 09-07）。
+- R8 随机混播经用户操作验收通过，排期单状态由“待用户确认”改为已完成（结束日 09-07）。
+
+### Changed — 2026-09-07
+- 按用户反馈将画廊边框（light/dark）的 `border` 与内白 `padding` 由 `0.9vh` 缩小三分之一至 `0.6vh`，投影不变，仅 `display.css`。
+- 进度条增加不可靠时长兜底（`display.js`）：QQ音乐 SMTC 对部分曲目（长曲/VIP/切歌瞬间）上报错误 `duration`，常表现为 `position` 超过 `duration`，原逻辑会被 clamp 成 100% 假装播完。现改为当 `position > duration + 2s` 判为脏时长，进度条退化为不满格（0）、待 SMTC 修正后自然恢复；正常曲目不受影响。此为对源头脏数据的显示侧加固，非算法 bug。
+- 专辑图尺寸档位由四档扩为六档，新增 `mini`(≈30%) 与 `tiny`(≈42%) 两个更小档位，用于缓解 Windows SMTC / QQ音乐封面为低分辨率缩略图、放大后发虚的显示硬伤。同步改动 `state_store.py`(VISUAL_SIZES 校验集)、`display.js`(VISUAL_SIZE_HEIGHTS 映射)、`admin.html`(尺寸下拉选项)，并更新 DISPLAY_REQUIREMENTS.md 第 3.7 节与配置项表。
+
+### Docs — 2026-09-07
+- DISPLAY_REQUIREMENTS.md 新增 3.8 节「左侧视觉增强」：左栏改为定宽背景板 + 素材居中（右侧信息区宽度随之固定、不再随尺寸档变化）；新增可选画廊边框 `visual_frame`(`none`/`light` 浅色卡纸/`dark` 深色相框)，仅 `album_cover` 且非 `fill` 档生效、自定义图片/视频不加、边框不参与取色，admin 须写明生效规则提示。配置项表新增 `visual_frame`。
+
+### Plan — 2026-09-07
+- 新增 R6.1「左侧视觉增强」批次（左栏定宽 + 素材居中 + mini/tiny 档配套渲染 + 画廊边框），依赖 R6/R7，预计 1–2 天，可与 R9 并行或在其前插入；已写入 DEVELOPMENT_PLAN.md 第 3 节与排期单。
+
 ### Added — 2026-09-06
 - 完成 R8 全屏场景代码与本机浏览器验收：状态协议升级至 1.3，新增独立 `store_event` 内容块与正式显示场景；promotion/store_event 进入同一随机候选池，避免连续重复并按优先级加权，仍遵守单条展示秒数、最小间隔和小时占比限制。
 - 新增 `fullscreen-fit.js` 及单元测试：以素材/屏幕宽高比相对差值和 `fullscreen_fit_threshold` 决定 cover/contain，contain 复用 R7 Canvas 取色补边；Ambient 固定 contain，支持图片与 muted loop 视频，并在后台提供“保存并进入”和“退出并恢复自动”。
