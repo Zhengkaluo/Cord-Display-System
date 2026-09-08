@@ -506,3 +506,11 @@ pre {
     grid-template-columns: 1fr;
   }
 }
+
+/* R9 中段插播素材库列表 */
+.item-list { margin-top: 1rem; display: flex; flex-direction: column; gap: 0.6rem; }
+.list-row { display: flex; justify-content: space-between; align-items: center; gap: 1rem; padding: 0.7rem 0.9rem; border: 1px solid rgba(4,0,0,0.12); border-radius: 8px; background: rgba(255,255,255,0.5); }
+.list-row > div:first-child { min-width: 0; overflow: hidden; }
+.list-row strong { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ghost-button { margin-left: 0.4rem; padding: 0.3rem 0.7rem; border: 1px solid rgba(4,0,0,0.25); border-radius: 6px; background: transparent; cursor: pointer; font-size: 0.85em; }
+.ghost-button:hover { background: rgba(4,0,0,0.06); }

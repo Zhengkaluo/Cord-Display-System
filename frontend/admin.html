@@ -100,11 +100,71 @@
             <label>中段触发进度（%）<input name="insert_at_percent" type="number" min="0" max="100" step="1" value="50"></label>
             <label>中段素材停留（秒）<input name="insert_hold_seconds" type="number" min="1" max="3600" step="1" value="20"></label>
           </div>
+          <div class="split-fields">
+            <label class="enabled-field"><input name="midinsert_enabled" type="checkbox"> 启用左侧中段插播</label>
+          </div>
+          <div class="split-fields">
+            <label>时长下限（秒）<input name="duration_min_seconds" type="number" min="0" max="86400" step="1" value="30"></label>
+            <label>时长上限（秒）<input name="duration_max_seconds" type="number" min="0" max="86400" step="1" value="1800"></label>
+          </div>
           <p class="field-note">只有上一首已接近结尾并自然停止或进入下一首时才触发；暂停和歌曲中段手动切歌不会插播。系统会从有效的门店推荐／活动中随机混选且避免连续重复，优先级越高被选中的机会越大。</p>
-          <p class="field-note">中段插播参数本批只保存配置；实际触发、跨曲延续与安全降级将在 R9 开发。</p>
+          <p class="field-note">左侧中段插播：启用后，够长的曲子播到「中段触发进度」时，左侧临时切到下方素材库中启用的素材，停留后切回封面；跨曲延续、一曲一次。时长下限/上限用于判定播放进度是否可信，超出区间的曲目不触发（会在后台日志打 [INSERT-SKIP]）。</p>
           <button class="primary-button" type="submit">保存插播规则</button>
           <p class="form-message" id="scheduler-message" role="status"></p>
         </form>
+      </section>
+
+      <section class="card">
+        <div class="section-heading">
+          <div>
+            <p class="eyebrow">INSERT MEDIA</p>
+            <h2>中段插播素材库</h2>
+          </div>
+        </div>
+        <p class="field-note">这里的素材用于左侧中段插播（独立于全屏内容库）。由全屏内容自动同步进来的素材默认禁用，请确认比例与停留时长后再启用。空库或全部禁用时到触发点静默不插播。</p>
+        <form id="insert-media-form" class="scheduler-form">
+          <div class="split-fields">
+            <label>名称<input name="name" type="text" maxlength="120" placeholder="可留空，默认取文件名"></label>
+            <label>素材类型
+              <select name="media_type">
+                <option value="image">图片</option>
+                <option value="video">视频（静音循环）</option>
+              </select>
+            </label>
+          </div>
+          <label>素材地址<input name="media_url" type="text" maxlength="4096" placeholder="/media/xxx.png 或 http(s)://..."></label>
+          <div class="triple-fields">
+            <label>比例
+              <select name="aspect">
+                <option value="1:1">1:1</option>
+                <option value="3:4">3:4</option>
+                <option value="4:3">4:3</option>
+                <option value="2:3">2:3</option>
+                <option value="9:16">9:16</option>
+                <option value="9:19.5">9:19.5</option>
+              </select>
+            </label>
+            <label>尺寸
+              <select name="size">
+                <option value="mini">最小</option>
+                <option value="tiny">更小</option>
+                <option value="small">小</option>
+                <option value="medium" selected>中</option>
+                <option value="large">大</option>
+                <option value="fill">铺满高度</option>
+              </select>
+            </label>
+            <label>停留时长（秒）<input name="hold_seconds" type="number" min="1" max="3600" step="1" placeholder="留空用全局"></label>
+          </div>
+          <div class="split-fields">
+            <label>生效起（可选）<input name="active_from" type="date"></label>
+            <label>生效止（可选）<input name="active_until" type="date"></label>
+          </div>
+          <label class="enabled-field"><input name="enabled" type="checkbox"> 启用该素材</label>
+          <button class="primary-button" type="submit">新增插播素材</button>
+          <p class="form-message" id="insert-media-message" role="status"></p>
+        </form>
+        <div id="insert-media-list" class="item-list" aria-label="中段插播素材列表"></div>
       </section>
 
       <section class="card visual-card">

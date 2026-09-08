@@ -12,6 +12,10 @@
 
 ## [Unreleased]
 
+### Added — 2026-09-08
+- 完成 R9 左侧中段插播并经用户操作验收通过、正式关闭（结束日 09-08）。新增独立插播素材库 `insert_media`（app/insert_media.py：建表/CRUD/有效期筛选/半自动镜像，镜像默认禁用+source_item_id 溯源）；新增 position 可信度通用降级模块（app/position_reliability.py：跨平台判定 + [INSERT-SKIP] 结构化日志）；StateStore 新增中段插播状态机（midinsert_* 独立字段与 `_midinsert_timer`，进度触发、一曲一次、跨曲延续按绝对时长计时、与 R8 场景插播定时器隔离、close 清理）；新增配置项 `midinsert_enabled`(默认关)/`duration_min_seconds`(30)/`duration_max_seconds`(1800)含校验与 max≥min 联合校验；server.py 新增 /api/insert-media 的 GET/POST/PUT/DELETE 路由与全屏内容创建后自动镜像钩子；display.js renderVisual 增加插播素材覆盖渲染（复用 R6.1 定宽居中，右侧不受影响，插播素材不套画廊边框）；admin.html/admin.js 新增中段插播总开关、时长区间输入与「中段插播素材库」管理区（新建/启停/删除/来源标记）；admin.css 补列表样式。
+- R9 新增 21 项单元测试（position 可信度 7 + insert_media store 5 + 状态机 9）全部通过；全量测试 65 项零 AssertionError（余 10 项 WinError 32 为既有测试清理缺陷）。用户在真实 windows-smtc 源下操作验收通过：轮播素材正确显示、脏数据曲目（如 position=0/duration 异常）正确打出 [INSERT-SKIP] 且不误触发。至此 R5–R9 主线全部完成。
+
 ### Added — 2026-09-07
 - 完成 R6.1 左侧视觉增强代码与本机验收：左栏改为定宽背景板（`--visual-panel-width` 固定 40vw），素材按 `visual_size` 在板内居中缩放、右侧信息区宽度随之固定不再随档位变化；新增可选画廊边框 `visual_frame`(`none`/`light` 浅色卡纸/`dark` 深色相框)，仅 `album_cover` 且非 `fill` 档生效、自定义 image/video 不加、边框为装裱层不参与取色。同步改动 `state_store.py`(VISUAL_FRAMES 校验集+字段+默认+校验)、`display.js`(renderVisual 定宽与边框判定)、`display.css`(定宽变量+两套边框样式)、`admin.html`(画廊边框下拉+生效规则提示)、`admin.js`(读写)。44 项测试逻辑断言全过（余 WinError 32 为既有测试清理缺陷，非本次引入）；JS 语法检查通过；服务实测 `visual_frame` 默认 none、light/dark 接受、非法值返回 422。经用户在真实 windows-smtc 源下操作验收通过，R6.1 已完成（结束日 09-07）。
 - R8 随机混播经用户操作验收通过，排期单状态由“待用户确认”改为已完成（结束日 09-07）。
@@ -22,6 +26,7 @@
 - 专辑图尺寸档位由四档扩为六档，新增 `mini`(≈30%) 与 `tiny`(≈42%) 两个更小档位，用于缓解 Windows SMTC / QQ音乐封面为低分辨率缩略图、放大后发虚的显示硬伤。同步改动 `state_store.py`(VISUAL_SIZES 校验集)、`display.js`(VISUAL_SIZE_HEIGHTS 映射)、`admin.html`(尺寸下拉选项)，并更新 DISPLAY_REQUIREMENTS.md 第 3.7 节与配置项表。
 
 ### Docs — 2026-09-07
+- 新增 docs/R9_MIDROLL_INSERT_DESIGN.md：R9 左侧中段插播开工前设计基线。含能力定义与 R8 边界对照、position 可信度通用降级规则与 [INSERT-SKIP] 日志、服务端状态机时序（IDLE/ACTIVE + 跨曲延续 + 一曲一次 + 与 R8 定时器隔离）、insert_media 建表 DDL 与半自动镜像（默认禁用+source_item_id 溯源）、新增配置项 duration_min_seconds(30)/duration_max_seconds(1800)、前端渲染与 admin 交互、15 条验收用例矩阵、9 步实现顺序。经 2026-09-07 用户逐条拍板定稿。
 - DISPLAY_REQUIREMENTS.md 新增 3.8 节「左侧视觉增强」：左栏改为定宽背景板 + 素材居中（右侧信息区宽度随之固定、不再随尺寸档变化）；新增可选画廊边框 `visual_frame`(`none`/`light` 浅色卡纸/`dark` 深色相框)，仅 `album_cover` 且非 `fill` 档生效、自定义图片/视频不加、边框不参与取色，admin 须写明生效规则提示。配置项表新增 `visual_frame`。
 
 ### Plan — 2026-09-07

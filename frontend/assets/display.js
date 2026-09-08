@@ -113,15 +113,29 @@ async function updateVisualBackground(url, mediaType, config) {
 function renderVisual(state) {
   const track = state.track || {};
   const config = state.config || {};
-  const mode = config.visual_mode || "album_cover";
-  const customUrl = String(config.visual_url || "");
-  const useVideo = mode === "video" && customUrl;
-  const imageUrl = mode === "image" ? customUrl : String(track.cover_url || "");
-  const configuredAspect = String(config.visual_aspect || "1:1");
-  const aspect = mode === "album_cover" || !VISUAL_ASPECT_RATIOS[configuredAspect]
+  const display = state.display || {};
+
+  // R9 左侧中段插播：midinsert_active 时用插播素材覆盖常态左侧视觉（沿用 R6.1 定宽居中，右侧不受影响）。
+  const midActive = Boolean(display.midinsert_active);
+  const midUrl = String(display.midinsert_media_url || "");
+  const midIsVideo = display.midinsert_media_type === "video" && midUrl;
+
+  const mode = midActive
+    ? (midIsVideo ? "video" : "image")
+    : (config.visual_mode || "album_cover");
+  const customUrl = midActive ? midUrl : String(config.visual_url || "");
+  const useVideo = midActive ? midIsVideo : (mode === "video" && customUrl);
+  const imageUrl = midActive
+    ? (midIsVideo ? "" : midUrl)
+    : (mode === "image" ? customUrl : String(track.cover_url || ""));
+  const configuredAspect = midActive
+    ? String(display.midinsert_aspect || "1:1")
+    : String(config.visual_aspect || "1:1");
+  const aspect = (!midActive && mode === "album_cover") || !VISUAL_ASPECT_RATIOS[configuredAspect]
     ? "1:1"
     : configuredAspect;
-  const size = VISUAL_SIZE_HEIGHTS[config.visual_size] ? config.visual_size : "medium";
+  const sizeKey = midActive ? display.midinsert_size : config.visual_size;
+  const size = VISUAL_SIZE_HEIGHTS[sizeKey] ? sizeKey : "medium";
   const height = VISUAL_SIZE_HEIGHTS[size];
   const width = height * VISUAL_ASPECT_RATIOS[aspect];
 
@@ -134,9 +148,9 @@ function renderVisual(state) {
   musicScene.dataset.visualAspect = aspect;
   musicScene.dataset.visualSize = size;
 
-  // R6.1：画廊边框——仅 album_cover 且非 fill 档、visual_frame 非 none 时生效；自定义 image/video 不加。
+  // R6.1：画廊边框——仅 album_cover 且非 fill 档、visual_frame 非 none 时生效；自定义 image/video 与插播素材不加。
   const frameOption = String(config.visual_frame || "none");
-  const frame = (mode === "album_cover" && size !== "fill" && frameOption !== "none")
+  const frame = (!midActive && mode === "album_cover" && size !== "fill" && frameOption !== "none")
     ? frameOption
     : "none";
 

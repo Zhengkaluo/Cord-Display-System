@@ -17,6 +17,7 @@ from urllib.parse import quote, unquote, urlparse
 
 from .artist_events import ArtistEventStore, ArtistEventValidationError
 from .display_items import DisplayItemStore, DisplayItemValidationError
+from .insert_media import InsertMediaStore, InsertMediaValidationError
 from .source_runner import SourceRunner
 from .sources import build_source
 from .sources.factory import SOURCE_MODES
@@ -58,10 +59,12 @@ class FlowHTTPServer(ThreadingHTTPServer):
         super().__init__(server_address, handler_class)
         self.artist_events = ArtistEventStore(database_path)
         self.display_items = DisplayItemStore(database_path)
+        self.insert_media = InsertMediaStore(database_path)
         self.state_store = StateStore(
             config_path=config_path,
             artist_event_matcher=self.artist_events.find_match,
             display_item_provider=self.display_items.list_eligible,
+            insert_media_provider=self.insert_media.list_eligible,
         )
         if config_path and config_path.is_file():
             self.display_items.migrate_legacy_promotion(
@@ -121,6 +124,16 @@ class FlowRequestHandler(BaseHTTPRequestHandler):
             items = [
                 {**item, "eligible": item["id"] in eligible_ids}
                 for item in self.server.display_items.list()
+            ]
+            self._json_response(HTTPStatus.OK, {"items": items})
+            return
+        if path == "/api/insert-media":
+            eligible_ids = {
+                item["id"] for item in self.server.insert_media.list_eligible()
+            }
+            items = [
+                {**item, "eligible": item["id"] in eligible_ids}
+                for item in self.server.insert_media.list()
             ]
             self._json_response(HTTPStatus.OK, {"items": items})
             return
@@ -185,6 +198,11 @@ class FlowRequestHandler(BaseHTTPRequestHandler):
                 return
             if path == "/api/display-items":
                 item = self.server.display_items.create(payload)
+                self.server.insert_media.mirror_from_display_item(item)
+                self._json_response(HTTPStatus.CREATED, item)
+                return
+            if path == "/api/insert-media":
+                item = self.server.insert_media.create(payload)
                 self._json_response(HTTPStatus.CREATED, item)
                 return
             preview_match = re.fullmatch(r"/api/artist-events/(\d+)/preview", path)
@@ -206,7 +224,7 @@ class FlowRequestHandler(BaseHTTPRequestHandler):
                 self._json_response(HTTPStatus.OK, state)
                 return
             self._json_response(HTTPStatus.NOT_FOUND, {"error": "not found"})
-        except (StateValidationError, ArtistEventValidationError, DisplayItemValidationError) as exc:
+        except (StateValidationError, ArtistEventValidationError, DisplayItemValidationError, InsertMediaValidationError) as exc:
             self._json_response(HTTPStatus.UNPROCESSABLE_ENTITY, {"error": str(exc)})
         except (json.JSONDecodeError, UnicodeDecodeError):
             self._json_response(HTTPStatus.BAD_REQUEST, {"error": "invalid JSON body"})
@@ -258,8 +276,17 @@ class FlowRequestHandler(BaseHTTPRequestHandler):
                     self.server.state_store.update_display({"control_mode": "auto"})
                 self._json_response(HTTPStatus.OK, item)
                 return
+            insert_match = re.fullmatch(r"/api/insert-media/(\d+)", path)
+            if insert_match:
+                payload = self._read_json_body()
+                item = self.server.insert_media.update(int(insert_match.group(1)), payload)
+                if not item:
+                    self._json_response(HTTPStatus.NOT_FOUND, {"error": "insert media not found"})
+                    return
+                self._json_response(HTTPStatus.OK, item)
+                return
             self._json_response(HTTPStatus.NOT_FOUND, {"error": "not found"})
-        except (StateValidationError, ArtistEventValidationError, DisplayItemValidationError) as exc:
+        except (StateValidationError, ArtistEventValidationError, DisplayItemValidationError, InsertMediaValidationError) as exc:
             self._json_response(HTTPStatus.UNPROCESSABLE_ENTITY, {"error": str(exc)})
         except (json.JSONDecodeError, UnicodeDecodeError):
             self._json_response(HTTPStatus.BAD_REQUEST, {"error": "invalid JSON body"})
@@ -293,6 +320,15 @@ class FlowRequestHandler(BaseHTTPRequestHandler):
             display = self.server.state_store.snapshot()["display"]
             if display.get("display_item_id") == item_id:
                 self.server.state_store.update_display({"control_mode": "auto"})
+            self._json_response(HTTPStatus.OK, {"ok": True})
+            return
+
+        insert_match = re.fullmatch(r"/api/insert-media/(\d+)", path)
+        if insert_match:
+            deleted = self.server.insert_media.delete(int(insert_match.group(1)))
+            if not deleted:
+                self._json_response(HTTPStatus.NOT_FOUND, {"error": "insert media not found"})
+                return
             self._json_response(HTTPStatus.OK, {"ok": True})
             return
 

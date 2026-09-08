@@ -14,6 +14,8 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Callable
 
+from .position_reliability import evaluate_position_reliability, format_skip_log
+
 
 PLAYBACK_STATUSES = {"playing", "paused", "stopped"}
 VISUAL_MODES = {"album_cover", "image", "video"}
@@ -42,6 +44,9 @@ CONFIG_FIELDS = {
     "insert_min_song_seconds",
     "insert_at_percent",
     "insert_hold_seconds",
+    "midinsert_enabled",
+    "duration_min_seconds",
+    "duration_max_seconds",
     "ambient_media_url",
     "ambient_media_type",
 }
@@ -129,6 +134,13 @@ def initial_state() -> dict[str, Any]:
             "insert_duration_seconds": None,
             "matched_artist": "",
             "transition": "idle",
+            "midinsert_active": False,
+            "midinsert_media_id": None,
+            "midinsert_media_url": "",
+            "midinsert_media_type": "image",
+            "midinsert_aspect": "1:1",
+            "midinsert_size": "medium",
+            "midinsert_ends_at": None,
         },
         "content": {
             "artist_notice": {
@@ -176,6 +188,9 @@ def initial_state() -> dict[str, Any]:
             "insert_min_song_seconds": 240,
             "insert_at_percent": 50,
             "insert_hold_seconds": 20,
+            "midinsert_enabled": False,
+            "duration_min_seconds": 30,
+            "duration_max_seconds": 1800,
             "ambient_media_url": "",
             "ambient_media_type": "image",
         },
@@ -295,6 +310,25 @@ def _updated_config(config: dict[str, Any], patch: dict[str, Any]) -> dict[str, 
         if isinstance(value, bool) or not isinstance(value, (int, float)) or not 1 <= value <= 3600:
             raise StateValidationError("insert_hold_seconds must be between 1 and 3600")
         updated["insert_hold_seconds"] = float(value)
+    if "midinsert_enabled" in patch:
+        value = patch["midinsert_enabled"]
+        if not isinstance(value, bool):
+            raise StateValidationError("midinsert_enabled must be a boolean")
+        updated["midinsert_enabled"] = value
+    if "duration_min_seconds" in patch:
+        value = patch["duration_min_seconds"]
+        if isinstance(value, bool) or not isinstance(value, (int, float)) or not 0 <= value <= 86400:
+            raise StateValidationError("duration_min_seconds must be between 0 and 86400")
+        updated["duration_min_seconds"] = float(value)
+    if "duration_max_seconds" in patch:
+        value = patch["duration_max_seconds"]
+        if isinstance(value, bool) or not isinstance(value, (int, float)) or not 0 <= value <= 86400:
+            raise StateValidationError("duration_max_seconds must be between 0 and 86400")
+        updated["duration_max_seconds"] = float(value)
+    if updated["duration_max_seconds"] < updated["duration_min_seconds"]:
+        raise StateValidationError(
+            "duration_max_seconds must be greater than or equal to duration_min_seconds"
+        )
     if "ambient_media_url" in patch:
         value = patch["ambient_media_url"]
         if not isinstance(value, str):
@@ -347,12 +381,14 @@ class StateStore:
         config_path: Path | None = None,
         artist_event_matcher: Callable[[str], dict[str, Any] | None] | None = None,
         display_item_provider: Callable[[], list[dict[str, Any]]] | None = None,
+        insert_media_provider: Callable[[], list[dict[str, Any]]] | None = None,
         randomizer: random.Random | None = None,
     ) -> None:
         self._state = initial_state()
         self._config_path = config_path
         self._artist_event_matcher = artist_event_matcher
         self._display_item_provider = display_item_provider
+        self._insert_media_provider = insert_media_provider
         self._randomizer = randomizer or random.Random()
         self._lock = threading.RLock()
         self._subscribers: set[queue.Queue[dict[str, Any]]] = set()
@@ -360,6 +396,10 @@ class StateStore:
         self._last_display_item_id: int | None = None
         self._last_auto_insert_monotonic: float | None = None
         self._hourly_inserts: deque[tuple[float, float]] = deque()
+        self._midinsert_timer: threading.Timer | None = None
+        self._midinsert_cursor: int = 0
+        self._midinsert_triggered_identity: tuple[str, str, str] | None = None
+        self._midinsert_last_skip_identity: tuple[str, str, str] | None = None
         self._observed_track_identity = self._track_identity(self._state["track"])
         self._observed_playing_seconds = 0.0
         self._observed_at = time.monotonic()
@@ -474,6 +514,7 @@ class StateStore:
                     pass
                 else:
                     self._apply_artist_match_locked()
+                self._drive_midinsert_locked()
             return self._commit_locked()
 
     def update_config(self, patch: dict[str, Any]) -> dict[str, Any]:
@@ -591,6 +632,7 @@ class StateStore:
     def close(self) -> None:
         with self._lock:
             self._cancel_insert_timer_locked()
+            self._cancel_midinsert_timer_locked()
 
     def refresh_artist_match(self) -> dict[str, Any]:
         with self._lock:
@@ -760,6 +802,137 @@ class StateStore:
         if self._insert_timer:
             self._insert_timer.cancel()
             self._insert_timer = None
+
+    # ---- R9 左侧中段插播状态机（独立于 R8 场景插播，仅覆盖左侧视觉）----
+
+    def _drive_midinsert_locked(self) -> None:
+        """每次轨道更新时驱动中段插播状态机。仅覆盖左侧视觉，不改 display.mode。"""
+        display = self._state["display"]
+        config = self._state["config"]
+
+        # 插播进行中：由 _midinsert_timer 负责切回；此处仅保证换曲时不重置计时（跨曲延续天然满足）。
+        if display.get("midinsert_active"):
+            return
+
+        # 总开关关闭、或已被 R8 场景插播占据、或非 now_playing 常态时，不触发。
+        if not config.get("midinsert_enabled"):
+            return
+        if self._scheduled_insert_active_locked():
+            return
+        if display.get("mode") != "now_playing":
+            return
+
+        track = self._state["track"]
+        if track.get("playback_status") != "playing":
+            return
+
+        identity = self._track_identity(track)
+        # 一曲一次：本曲已触发过则不再触发。
+        if identity == self._midinsert_triggered_identity:
+            return
+
+        # 曲总时长门槛。
+        duration = track.get("duration")
+        min_song = float(config.get("insert_min_song_seconds", 240))
+        if not isinstance(duration, (int, float)) or duration <= min_song:
+            return
+
+        # 通用 position 可信度判定；不可信则跳过并打 [INSERT-SKIP]（按曲去重）。
+        reliable, reason = evaluate_position_reliability(
+            track.get("position"),
+            track.get("duration"),
+            float(config.get("duration_min_seconds", 30)),
+            float(config.get("duration_max_seconds", 1800)),
+        )
+        if not reliable:
+            if identity != self._midinsert_last_skip_identity:
+                print(
+                    format_skip_log(
+                        reason or "unreliable",
+                        track.get("position"),
+                        track.get("duration"),
+                        float(config.get("duration_min_seconds", 30)),
+                        float(config.get("duration_max_seconds", 1800)),
+                        str(track.get("title") or ""),
+                    )
+                )
+                self._midinsert_last_skip_identity = identity
+            return
+
+        # 进度达标判定。
+        percent = float(config.get("insert_at_percent", 50))
+        progress = (float(track["position"]) / float(duration)) * 100
+        if progress < percent:
+            return
+
+        self._try_start_midinsert_locked(identity)
+
+    def _try_start_midinsert_locked(self, identity: tuple[str, str, str]) -> None:
+        if not self._insert_media_provider:
+            return
+        pool = self._insert_media_provider()
+        if not pool:
+            # 空池 / 全失效：静默不插播，标记本曲已判定避免重复评估。
+            self._midinsert_triggered_identity = identity
+            return
+
+        if self._midinsert_cursor >= len(pool):
+            self._midinsert_cursor = 0
+        media = pool[self._midinsert_cursor]
+        self._midinsert_cursor = (self._midinsert_cursor + 1) % len(pool)
+
+        config = self._state["config"]
+        hold = media.get("hold_seconds")
+        hold_seconds = float(hold) if hold else float(config.get("insert_hold_seconds", 20))
+
+        self._state["display"].update(
+            {
+                "midinsert_active": True,
+                "midinsert_media_id": media.get("id"),
+                "midinsert_media_url": str(media.get("media_url") or ""),
+                "midinsert_media_type": str(media.get("media_type") or "image"),
+                "midinsert_aspect": str(media.get("aspect") or "1:1"),
+                "midinsert_size": str(media.get("size") or "medium"),
+                "midinsert_ends_at": (
+                    datetime.now(timezone.utc) + timedelta(seconds=hold_seconds)
+                ).isoformat(timespec="seconds"),
+            }
+        )
+        self._midinsert_triggered_identity = identity
+
+        self._cancel_midinsert_timer_locked()
+        timer = threading.Timer(hold_seconds, self.finish_midinsert)
+        timer.daemon = True
+        self._midinsert_timer = timer
+        timer.start()
+
+    def finish_midinsert(self) -> dict[str, Any]:
+        """定时器回调：绝对停留时长走完，左侧回落到当时有效的常态视觉。"""
+        with self._lock:
+            self._cancel_midinsert_timer_locked()
+            if not self._state["display"].get("midinsert_active"):
+                return self._commit_locked()
+            self._clear_midinsert_display_locked()
+            return self._commit_locked()
+
+    def _cancel_midinsert_timer_locked(self) -> None:
+        if self._midinsert_timer:
+            self._midinsert_timer.cancel()
+            self._midinsert_timer = None
+
+    def _clear_midinsert_display_locked(self) -> None:
+        self._state["display"].update(
+            {
+                "midinsert_active": False,
+                "midinsert_media_id": None,
+                "midinsert_media_url": "",
+                "midinsert_media_type": "image",
+                "midinsert_aspect": "1:1",
+                "midinsert_size": "medium",
+                "midinsert_ends_at": None,
+            }
+        )
+
 
     @staticmethod
     def _notice_from_event(event: dict[str, Any]) -> dict[str, str]:

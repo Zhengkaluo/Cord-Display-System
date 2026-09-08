@@ -218,6 +218,9 @@ function render(state) {
     schedulerForm.elements.insert_min_song_seconds.value = state.config?.insert_min_song_seconds ?? 240;
     schedulerForm.elements.insert_at_percent.value = state.config?.insert_at_percent ?? 50;
     schedulerForm.elements.insert_hold_seconds.value = state.config?.insert_hold_seconds ?? 20;
+    schedulerForm.elements.midinsert_enabled.checked = Boolean(state.config?.midinsert_enabled);
+    schedulerForm.elements.duration_min_seconds.value = state.config?.duration_min_seconds ?? 30;
+    schedulerForm.elements.duration_max_seconds.value = state.config?.duration_max_seconds ?? 1800;
     schedulerFormInitialized = true;
   }
   if (!ambientFormInitialized) {
@@ -374,6 +377,9 @@ schedulerForm.addEventListener("submit", async (event) => {
       insert_min_song_seconds: Number(schedulerForm.elements.insert_min_song_seconds.value || 0),
       insert_at_percent: Number(schedulerForm.elements.insert_at_percent.value || 0),
       insert_hold_seconds: Number(schedulerForm.elements.insert_hold_seconds.value || 0),
+      midinsert_enabled: schedulerForm.elements.midinsert_enabled.checked,
+      duration_min_seconds: Number(schedulerForm.elements.duration_min_seconds.value || 0),
+      duration_max_seconds: Number(schedulerForm.elements.duration_max_seconds.value || 0),
     });
     schedulerMessage.textContent = "曲间插播规则已保存。";
   } catch (error) {
@@ -872,3 +878,106 @@ loadDisplayItems().catch((error) => {
   displayItemTableBody.append(row);
 });
 connectEvents();
+
+// ---- R9 中段插播素材库 ----
+const insertMediaForm = document.querySelector("#insert-media-form");
+const insertMediaMessage = document.querySelector("#insert-media-message");
+const insertMediaList = document.querySelector("#insert-media-list");
+const INSERT_SIZE_LABELS = { mini: "最小", tiny: "更小", small: "小", medium: "中", large: "大", fill: "铺满" };
+
+function renderInsertMedia(items) {
+  insertMediaList.replaceChildren();
+  if (!items.length) {
+    const empty = document.createElement("p");
+    empty.className = "field-note";
+    empty.textContent = "素材库为空。到触发点将静默不插播。";
+    insertMediaList.append(empty);
+    return;
+  }
+  items.forEach((record) => {
+    const row = document.createElement("div");
+    row.className = "list-row";
+    const info = document.createElement("div");
+    const title = document.createElement("strong");
+    title.textContent = record.name || record.media_url;
+    const meta = document.createElement("span");
+    meta.className = "field-note";
+    const hold = record.hold_seconds ? `${record.hold_seconds}s` : "全局";
+    const src = record.source_item_id ? " · 来自全屏内容" : "";
+    const state = record.enabled ? (record.eligible ? "启用中" : "启用(不在有效期)") : "已禁用";
+    meta.textContent = `${record.media_type} · ${record.aspect} · ${INSERT_SIZE_LABELS[record.size] || record.size} · 停留${hold} · ${state}${src}`;
+    info.append(title, document.createElement("br"), meta);
+
+    const actions = document.createElement("div");
+    const toggle = document.createElement("button");
+    toggle.type = "button";
+    toggle.className = "ghost-button";
+    toggle.textContent = record.enabled ? "禁用" : "启用";
+    toggle.addEventListener("click", async () => {
+      try {
+        await requestJSON(`/api/insert-media/${record.id}`, {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ enabled: !record.enabled }),
+        });
+        await loadInsertMedia();
+      } catch (error) {
+        insertMediaMessage.textContent = error.message;
+      }
+    });
+    const del = document.createElement("button");
+    del.type = "button";
+    del.className = "ghost-button";
+    del.textContent = "删除";
+    del.addEventListener("click", async () => {
+      try {
+        await requestJSON(`/api/insert-media/${record.id}`, { method: "DELETE" });
+        await loadInsertMedia();
+      } catch (error) {
+        insertMediaMessage.textContent = error.message;
+      }
+    });
+    actions.append(toggle, del);
+    row.append(info, actions);
+    insertMediaList.append(row);
+  });
+}
+
+async function loadInsertMedia() {
+  const result = await requestJSON("/api/insert-media", { cache: "no-store" });
+  renderInsertMedia(result.items || []);
+}
+
+insertMediaForm.addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const el = insertMediaForm.elements;
+  const payload = {
+    name: el.name.value.trim(),
+    media_type: el.media_type.value,
+    media_url: el.media_url.value.trim(),
+    aspect: el.aspect.value,
+    size: el.size.value,
+    enabled: el.enabled.checked,
+    active_from: el.active_from.value,
+    active_until: el.active_until.value,
+  };
+  const hold = el.hold_seconds.value.trim();
+  payload.hold_seconds = hold ? Number(hold) : null;
+  try {
+    await requestJSON("/api/insert-media", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+    insertMediaMessage.textContent = "已新增插播素材。";
+    insertMediaForm.reset();
+    await loadInsertMedia();
+  } catch (error) {
+    insertMediaMessage.textContent = error.message;
+  }
+});
+
+loadInsertMedia().catch((error) => {
+  insertMediaMessage.textContent = error.message;
+});
+
