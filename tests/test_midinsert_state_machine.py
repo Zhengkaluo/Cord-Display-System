@@ -5,7 +5,7 @@ import unittest
 from app.state_store import StateStore
 
 def make_store(pool):
-    store = StateStore(config_path=None, insert_media_provider=lambda: pool)
+    store = StateStore(config_path=None, display_item_provider=lambda: pool)
     store.update_config(
         {
             "midinsert_enabled": True,
@@ -31,7 +31,7 @@ def play(store, title, position, duration=200.0):
     )
 
 MEDIA = [
-    {"id": 1, "media_url": "/media/a.png", "media_type": "image", "aspect": "4:3", "size": "tiny", "hold_seconds": 5},
+    {"id": 1, "media_url": "/media/a.png", "media_type": "image", "media_width": 1200, "media_height": 900, "display_seconds": 5},
 ]
 
 class MidInsertStateMachineTestCase(unittest.TestCase):
@@ -50,8 +50,8 @@ class MidInsertStateMachineTestCase(unittest.TestCase):
         d = store.snapshot()["display"]
         self.assertTrue(d["midinsert_active"])
         self.assertEqual(d["midinsert_media_url"], "/media/a.png")
-        self.assertEqual(d["midinsert_aspect"], "4:3")
-        self.assertEqual(d["midinsert_size"], "tiny")
+        self.assertEqual(float(d["midinsert_aspect"]), 4 / 3)
+        self.assertEqual(d["midinsert_size"], "medium")
         store.close()
 
     def test_once_per_song(self) -> None:

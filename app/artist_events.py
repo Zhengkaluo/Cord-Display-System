@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import re
 import sqlite3
+from contextlib import contextmanager
 import unicodedata
 from datetime import date, datetime, timezone
 from pathlib import Path
@@ -17,15 +18,12 @@ EVENT_FIELDS = {
     "time_label",
     "venue",
     "city",
-    "active_from",
-    "active_until",
     "eyebrow",
     "footer",
     "source_note",
     "enabled",
-    "priority",
 }
-TEXT_FIELDS = EVENT_FIELDS - {"aliases", "enabled", "priority"}
+TEXT_FIELDS = EVENT_FIELDS - {"aliases", "enabled"}
 MONTH_LABELS = (
     "JAN",
     "FEB",
@@ -117,13 +115,10 @@ def _validated_event(payload: dict[str, Any], existing: dict[str, Any] | None = 
         "time_label": "",
         "venue": "",
         "city": "",
-        "active_from": "",
-        "active_until": "",
         "eyebrow": "ARTIST IN TOWN",
         "footer": "UPCOMING PERFORMANCE · VERIFIED LISTING",
         "source_note": "",
         "enabled": True,
-        "priority": 0,
     }
     if existing:
         event.update({key: existing[key] for key in EVENT_FIELDS if key in existing})
@@ -144,21 +139,11 @@ def _validated_event(payload: dict[str, Any], existing: dict[str, Any] | None = 
         if not isinstance(payload["enabled"], bool):
             raise ArtistEventValidationError("enabled must be a boolean")
         event["enabled"] = payload["enabled"]
-    if "priority" in payload:
-        value = payload["priority"]
-        if isinstance(value, bool) or not isinstance(value, int) or not -100 <= value <= 100:
-            raise ArtistEventValidationError("priority must be an integer between -100 and 100")
-        event["priority"] = value
-
     event["event_date"] = _date_value(event["event_date"], "event_date")
-    event["active_from"] = _date_value(event["active_from"], "active_from")
-    event["active_until"] = _date_value(event["active_until"], "active_until")
     if not event["artist_name"]:
         raise ArtistEventValidationError("artist_name is required")
     if not event["event_date"]:
         raise ArtistEventValidationError("event_date is required")
-    if event["active_from"] and event["active_until"] and event["active_from"] > event["active_until"]:
-        raise ArtistEventValidationError("active_from cannot be later than active_until")
     if not event["date_label"]:
         event["date_label"] = _date_label(event["event_date"])
     return event
@@ -170,12 +155,17 @@ class ArtistEventStore:
         self.database_path.parent.mkdir(parents=True, exist_ok=True)
         self._initialize()
 
-    def _connect(self) -> sqlite3.Connection:
+    @contextmanager
+    def _connect(self):
         connection = sqlite3.connect(self.database_path, timeout=5)
         connection.row_factory = sqlite3.Row
         connection.execute("PRAGMA foreign_keys = ON")
         connection.execute("PRAGMA busy_timeout = 5000")
-        return connection
+        try:
+            with connection:
+                yield connection
+        finally:
+            connection.close()
 
     def _initialize(self) -> None:
         with self._connect() as connection:
@@ -204,13 +194,13 @@ class ArtistEventStore:
                 """
             )
             connection.execute(
-                "CREATE INDEX IF NOT EXISTS artist_events_active_idx ON artist_events(enabled, event_date, priority)"
+                "CREATE INDEX IF NOT EXISTS artist_events_enabled_idx ON artist_events(enabled, updated_at)"
             )
 
     def list(self) -> list[dict[str, Any]]:
         with self._connect() as connection:
             rows = connection.execute(
-                "SELECT * FROM artist_events ORDER BY enabled DESC, event_date ASC, priority DESC, id ASC"
+                "SELECT * FROM artist_events ORDER BY enabled DESC, updated_at DESC, id DESC"
             ).fetchall()
         return [self._public(row) for row in rows]
 
@@ -224,7 +214,7 @@ class ArtistEventStore:
 
     def create(self, payload: dict[str, Any]) -> dict[str, Any]:
         event = _validated_event(payload)
-        now = datetime.now(timezone.utc).isoformat(timespec="seconds")
+        now = datetime.now(timezone.utc).isoformat(timespec="microseconds")
         values = self._database_values(event)
         with self._connect() as connection:
             cursor = connection.execute(
@@ -245,7 +235,7 @@ class ArtistEventStore:
         if not existing:
             return None
         event = _validated_event(payload, existing)
-        now = datetime.now(timezone.utc).isoformat(timespec="seconds")
+        now = datetime.now(timezone.utc).isoformat(timespec="microseconds")
         values = self._database_values(event)
         with self._connect() as connection:
             connection.execute(
@@ -267,28 +257,18 @@ class ArtistEventStore:
             return cursor.rowcount > 0
 
     def find_match(self, artist: str, today: date | None = None) -> dict[str, Any] | None:
+        # today is retained only for compatibility; dates never control eligibility.
         candidates = artist_name_candidates(artist)
         if not candidates:
             return None
-        today_value = (today or date.today()).isoformat()
-        matches: list[dict[str, Any]] = []
         for event in self.list():
             if not event["enabled"]:
                 continue
-            if event["active_from"] and today_value < event["active_from"]:
-                continue
-            expires_on = event["active_until"] or event["event_date"]
-            if expires_on and today_value > expires_on:
-                continue
             names = {normalize_artist_name(event["artist_name"])}
             names.update(normalize_artist_name(alias) for alias in event["aliases"])
-            if candidates.isdisjoint(names):
-                continue
-            matches.append(event)
-        if not matches:
-            return None
-        matches.sort(key=lambda item: (-item["priority"], item["event_date"], item["id"]))
-        return matches[0]
+            if not candidates.isdisjoint(names):
+                return event
+        return None
 
     @staticmethod
     def _database_values(event: dict[str, Any]) -> tuple[Any, ...]:
@@ -300,13 +280,13 @@ class ArtistEventStore:
             event["time_label"],
             event["venue"],
             event["city"],
-            event["active_from"],
-            event["active_until"],
+            "",
+            "",
             event["eyebrow"],
             event["footer"],
             event["source_note"],
             1 if event["enabled"] else 0,
-            event["priority"],
+            0,
         )
 
     @staticmethod
@@ -320,13 +300,10 @@ class ArtistEventStore:
             "time_label": row["time_label"],
             "venue": row["venue"],
             "city": row["city"],
-            "active_from": row["active_from"],
-            "active_until": row["active_until"],
             "eyebrow": row["eyebrow"],
             "footer": row["footer"],
             "source_note": row["source_note"],
             "enabled": bool(row["enabled"]),
-            "priority": int(row["priority"]),
             "created_at": row["created_at"],
             "updated_at": row["updated_at"],
         }

@@ -131,13 +131,14 @@ function renderVisual(state) {
   const configuredAspect = midActive
     ? String(display.midinsert_aspect || "1:1")
     : String(config.visual_aspect || "1:1");
-  const aspect = (!midActive && mode === "album_cover") || !VISUAL_ASPECT_RATIOS[configuredAspect]
+  const aspect = (!midActive && mode === "album_cover") || (!midActive && !VISUAL_ASPECT_RATIOS[configuredAspect])
     ? "1:1"
     : configuredAspect;
   const sizeKey = midActive ? display.midinsert_size : config.visual_size;
   const size = VISUAL_SIZE_HEIGHTS[sizeKey] ? sizeKey : "medium";
   const height = VISUAL_SIZE_HEIGHTS[size];
-  const width = height * VISUAL_ASPECT_RATIOS[aspect];
+  const aspectValue = midActive ? Number(aspect) || 1 : VISUAL_ASPECT_RATIOS[aspect];
+  const width = height * aspectValue;
 
   // R6.1：左栏改为定宽背景板，宽度不再随素材变化，右侧信息区宽度随之固定。
   // 素材按 visual_size 的高度在板内居中缩放，档位越小四周留白越多。
@@ -169,7 +170,6 @@ function renderVisual(state) {
         video.src = customUrl;
         video.load();
       }
-      video.play().catch(() => {});
       return;
     }
     video.pause();
@@ -236,8 +236,8 @@ function renderFullscreenScene(scene, content, config, options = {}) {
   const image = scene.querySelector("[data-fullscreen-image]");
   const video = scene.querySelector("[data-fullscreen-video]");
   const fallback = scene.querySelector("[data-fullscreen-fallback]");
-  const url = String(content.image_url || "");
-  const mediaType = options.mediaType === "video" ? "video" : "image";
+  const url = String(content.media_url || content.image_url || "");
+  const mediaType = (options.mediaType || content.media_type) === "video" ? "video" : "image";
   const useVideo = Boolean(url) && mediaType === "video" && video;
   const hasMedia = Boolean(url);
   scene._fitThreshold = Number(config.fullscreen_fit_threshold ?? 0.05);
@@ -265,7 +265,7 @@ function renderFullscreenScene(scene, content, config, options = {}) {
       if (useVideo) media.load();
     }
     applyFullscreenFit(scene);
-    if (useVideo) media.play().catch(() => {});
+
   } else {
     const panel = scene.querySelector("[data-fullscreen-panel]");
     if (panel) {
@@ -287,7 +287,7 @@ function renderFullscreenScenes(state) {
       }, config, { mediaType: config.ambient_media_type || "image" });
       return;
     }
-    renderFullscreenScene(scene, state.content?.[mode] || {}, config, { mediaType: "image" });
+    renderFullscreenScene(scene, state.content?.[mode] || {}, config);
   });
 }
 
@@ -300,6 +300,25 @@ function renderScene(mode, transitionMs) {
     const active = scene.dataset.scene === safeMode;
     scene.classList.toggle("is-active", active);
     scene.setAttribute("aria-hidden", active ? "false" : "true");
+  });
+}
+
+function syncVisibleVideos(state) {
+  document.querySelectorAll("[data-visual-video], [data-fullscreen-video]").forEach((video) => {
+    const scene = video.closest("[data-scene]");
+    const visualVideo = video.hasAttribute("data-visual-video");
+    const visible = scene?.dataset.scene === state.display?.mode && !video.hidden
+      && (!visualVideo || video.closest("[data-visual-panel]")?.classList.contains("is-video"));
+    const signature = `${video.getAttribute("src")}|${visualVideo ? state.display?.midinsert_ends_at || "visual" : state.display?.insert_ends_at || state.display?.display_item_id || "manual"}`;
+    if (visible) {
+      if (!video._wasVisible || video._playSignature !== signature) {
+        try { video.currentTime = 0; } catch (_) {}
+        video._playSignature = signature;
+      }
+      video.muted = true;
+      video.play().catch(() => {});
+    } else video.pause();
+    video._wasVisible = visible;
   });
 }
 
@@ -344,6 +363,7 @@ function render(state) {
   renderVisual(state);
   renderFullscreenScenes(state);
   renderScene(state.display?.mode, Number(state.config?.transition_ms ?? 750));
+  syncVisibleVideos(state);
 }
 
 async function loadInitialState() {

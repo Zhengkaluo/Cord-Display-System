@@ -78,7 +78,7 @@ class ServerTestCase(unittest.TestCase):
     def test_health(self) -> None:
         health = self.get_json("/health")
         self.assertTrue(health["ok"])
-        self.assertEqual(health["schema_version"], "1.3")
+        self.assertEqual(health["schema_version"], "1.4")
 
     def test_ambient_requires_configured_media(self) -> None:
         self.post_json("/api/config", {"ambient_media_url": ""})
@@ -246,7 +246,6 @@ class ServerTestCase(unittest.TestCase):
                 "time_label": "20:00",
                 "venue": "HOU LIVE",
                 "city": "SHENZHEN",
-                "priority": 5,
                 "enabled": True,
             },
         )

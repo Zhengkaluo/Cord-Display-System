@@ -45,6 +45,7 @@ let ambientFormInitialized = false;
 let artistEvents = [];
 let displayItems = [];
 let displayItemPreviewObjectUrl = "";
+let activeContentCategory = "store_event";
 
 function setConnection(status) {
   connection.textContent = status === "online" ? "LIVE" : "RECONNECTING";
@@ -161,7 +162,7 @@ function render(state) {
     state.display?.control_mode === "auto"
   );
   if (state.display?.control_mode === "auto" && state.display?.insert_source === "scheduler") {
-    eventMatchStatus.textContent = `自动插播：${state.display.display_item_name || "豆子／活动"} · ${state.display.insert_duration_seconds || "—"} 秒。结束后回到最新曲目。`;
+    eventMatchStatus.textContent = `自动插播：${state.display.display_item_name || "活动／推荐"} · ${state.display.insert_duration_seconds || "—"} 秒。结束后回到最新曲目。`;
     eventMatchStatus.classList.add("has-match");
   } else if (state.display?.control_mode === "auto" && state.display?.artist_event_id) {
     eventMatchStatus.textContent = `自动匹配：${state.display.matched_artist || track.artist || "当前音乐人"} → ${state.content?.artist_notice?.venue || "演出提示"} · ${state.content?.artist_notice?.date_label || ""}`;
@@ -217,7 +218,6 @@ function render(state) {
     schedulerForm.elements.non_music_hourly_max_percent.value = state.config?.non_music_hourly_max_percent ?? 10;
     schedulerForm.elements.insert_min_song_seconds.value = state.config?.insert_min_song_seconds ?? 240;
     schedulerForm.elements.insert_at_percent.value = state.config?.insert_at_percent ?? 50;
-    schedulerForm.elements.insert_hold_seconds.value = state.config?.insert_hold_seconds ?? 20;
     schedulerForm.elements.midinsert_enabled.checked = Boolean(state.config?.midinsert_enabled);
     schedulerForm.elements.duration_min_seconds.value = state.config?.duration_min_seconds ?? 30;
     schedulerForm.elements.duration_max_seconds.value = state.config?.duration_max_seconds ?? 1800;
@@ -376,7 +376,6 @@ schedulerForm.addEventListener("submit", async (event) => {
       non_music_hourly_max_percent: Number(schedulerForm.elements.non_music_hourly_max_percent.value || 0),
       insert_min_song_seconds: Number(schedulerForm.elements.insert_min_song_seconds.value || 0),
       insert_at_percent: Number(schedulerForm.elements.insert_at_percent.value || 0),
-      insert_hold_seconds: Number(schedulerForm.elements.insert_hold_seconds.value || 0),
       midinsert_enabled: schedulerForm.elements.midinsert_enabled.checked,
       duration_min_seconds: Number(schedulerForm.elements.duration_min_seconds.value || 0),
       duration_max_seconds: Number(schedulerForm.elements.duration_max_seconds.value || 0),
@@ -446,7 +445,6 @@ function resetArtistEventForm() {
   artistEventForm.reset();
   artistEventForm.elements.id.value = "";
   artistEventForm.elements.enabled.checked = true;
-  artistEventForm.elements.priority.value = "0";
   artistEventForm.elements.eyebrow.value = "ARTIST IN TOWN";
   artistEventForm.elements.footer.value = "UPCOMING PERFORMANCE · VERIFIED LISTING";
   document.querySelector("#event-form-title").textContent = "新增演出";
@@ -477,7 +475,7 @@ function renderArtistEvents() {
   if (!artistEvents.length) {
     const row = document.createElement("tr");
     const empty = cell("还没有演出记录。新增后，系统会自动匹配当前音乐人。", "empty-cell");
-    empty.colSpan = 5;
+    empty.colSpan = 4;
     row.append(empty);
     eventTableBody.append(row);
     return;
@@ -503,8 +501,6 @@ function renderArtistEvents() {
     venue.textContent = [record.venue, record.city].filter(Boolean).join(" · ") || "场地待定";
     eventCell.append(venue);
 
-    const activeUntil = record.active_until || record.event_date;
-    const rangeCell = cell(`${record.active_from || "不限"} → ${activeUntil}`);
 
     const actionsCell = document.createElement("td");
     actionsCell.className = "row-actions";
@@ -521,7 +517,7 @@ function renderArtistEvents() {
       button.textContent = label;
       actionsCell.append(button);
     });
-    row.append(statusCell, artistCell, eventCell, rangeCell, actionsCell);
+    row.append(statusCell, artistCell, eventCell, actionsCell);
     eventTableBody.append(row);
   });
 }
@@ -538,7 +534,6 @@ artistEventForm.addEventListener("submit", async (event) => {
   const eventId = data.id;
   delete data.id;
   data.enabled = artistEventForm.elements.enabled.checked;
-  data.priority = Number(data.priority || 0);
   try {
     const method = eventId ? "PUT" : "POST";
     const url = eventId ? `/api/artist-events/${eventId}` : "/api/artist-events";
@@ -599,14 +594,11 @@ function resetDisplayItemForm() {
   displayItemForm.reset();
   displayItemForm.elements.id.value = "";
   displayItemForm.elements.enabled.checked = true;
-  displayItemForm.elements.category.value = "promotion";
-  displayItemForm.elements.content_type.value = "bean";
-  displayItemForm.elements.eyebrow.value = "NEW BEAN · CURRENT ROTATION";
-  displayItemForm.elements.footer.value = "ASK THE BARISTA · WHILE AVAILABLE";
+  displayItemForm.elements.category.value = activeContentCategory;
+  displayItemForm.elements.display_seconds.value = "20";
   displayItemForm.elements.priority.value = "0";
-  displayItemForm.elements.display_seconds.value = "10";
   renderDisplayItemImagePreview("");
-  document.querySelector("#display-item-form-title").textContent = "新增豆子／活动内容";
+  document.querySelector("#display-item-form-title").textContent = "新增活动／推荐内容";
   displayItemMessage.textContent = "";
 }
 
@@ -618,69 +610,68 @@ function editDisplayItem(record) {
     if (field.type === "checkbox") field.checked = Boolean(value);
     else field.value = value ?? "";
   });
-  renderDisplayItemImagePreview(record.image_url || "");
+  renderDisplayItemImagePreview(record.media_url || "", record.media_type);
   document.querySelector("#display-item-form-title").textContent = `编辑：${record.name}`;
   displayItemForm.scrollIntoView({ behavior: "smooth", block: "start" });
 }
 
 function renderDisplayItems() {
   displayItemTableBody.replaceChildren();
-  if (!displayItems.length) {
+  const items = displayItems.filter((item) => item.category === activeContentCategory);
+  if (!items.length) {
     const row = document.createElement("tr");
-    const empty = cell("还没有豆子或活动内容。点击右上角新增第一条。", "empty-cell");
+    const empty = cell("这一分类还没有内容，点击新增即可。", "empty-cell");
     empty.colSpan = 5;
     row.append(empty);
     displayItemTableBody.append(row);
     return;
   }
-
-  displayItems.forEach((record) => {
+  items.forEach((record) => {
     const row = document.createElement("tr");
     const statusCell = document.createElement("td");
     const status = document.createElement("span");
     status.className = `status-chip ${record.enabled ? "is-enabled" : ""}`;
     status.textContent = !record.enabled ? "停用" : record.eligible ? "有效" : "未生效";
     statusCell.append(status);
-
-    const nameCell = document.createElement("td");
-    const name = document.createElement("strong");
-    name.textContent = record.name;
+    const nameCell = cell(record.name);
     const type = document.createElement("small");
-    const categoryLabel = record.category === "store_event" ? "门店活动" : "门店推荐";
-    const typeLabel = record.content_type === "event" ? "活动内容" : "豆子";
-    type.textContent = `${categoryLabel} · ${typeLabel}`;
-    nameCell.append(name, type);
-
+    type.textContent = `${record.category === "store_event" ? "活动" : "推荐"} · ${record.media_url ? (record.media_type === "video" ? "视频" : "图片") : "备用文字"}`;
+    nameCell.append(type);
     const contentCell = document.createElement("td");
-    const titleSummary = record.title.replaceAll("\n", " / ") || "默认活动信息";
-    contentCell.append(document.createTextNode(
-      record.image_url ? `带图片 · ${titleSummary}` : titleSummary
-    ));
-    const detail = document.createElement("small");
-    detail.textContent = record.image_url
-      ? `左侧视觉 · ${record.image_url}`
-      : (record.details.replaceAll("\n", " · ") || record.eyebrow || "—");
-    contentCell.append(detail);
-
-    const rangeCell = document.createElement("td");
-    rangeCell.append(document.createTextNode(`${record.active_from || "不限"} → ${record.active_until || "不限"}`));
-    const duration = document.createElement("small");
-    duration.textContent = `${record.display_seconds} 秒 · 优先级 ${record.priority}`;
-    rangeCell.append(duration);
-
+    if (record.media_url) {
+      const thumb = document.createElement(record.media_type === "video" ? "video" : "img");
+      thumb.className = "content-thumbnail";
+      if (record.media_type === "video") { thumb.muted = true; thumb.preload = "metadata"; }
+      else { thumb.alt = record.name; thumb.loading = "lazy"; }
+      thumb.src = record.media_url;
+      contentCell.append(thumb);
+    }
+    const info = document.createElement("small");
+    info.textContent = `${record.media_width ? `${record.media_width}×${record.media_height} · ` : ""}${record.midinsert_note || ""}`;
+    contentCell.append(info);
+    if (!record.media_url) contentCell.append(document.createTextNode(record.title));
+    if (record.migration_note) {
+      const note = document.createElement("small");
+      note.className = "migration-note";
+      note.textContent = record.migration_note;
+      contentCell.append(note);
+    }
+    const rangeCell = cell(`${record.display_seconds} 秒（两处共用）`);
+    const range = document.createElement("small");
+    range.textContent = `${record.active_from || "不限"} → ${record.active_until || "不限"}`;
+    rangeCell.append(range);
     const actionsCell = document.createElement("td");
     actionsCell.className = "row-actions";
-    [
-      ["preview", "预览"],
-      ["edit", "编辑"],
-      ["toggle", record.enabled ? "停用" : "启用"],
-      ["delete", "删除"],
-    ].forEach(([action, label]) => {
+    [["preview-mid", "中段预览"], ["preview", "全屏预览"], ["edit", "编辑"], ["toggle", record.enabled ? "停用" : "启用"], ["delete", "删除"]].forEach(([action, label]) => {
       const button = document.createElement("button");
       button.type = "button";
       button.dataset.displayItemAction = action;
       button.dataset.displayItemId = String(record.id);
       button.textContent = label;
+      if (action === "preview-mid" && !record.midinsert_eligible) {
+        button.disabled = true;
+        button.title = record.midinsert_note;
+      }
       actionsCell.append(button);
     });
     row.append(statusCell, nameCell, contentCell, rangeCell, actionsCell);
@@ -694,25 +685,59 @@ async function loadDisplayItems() {
   renderDisplayItems();
 }
 
-function renderDisplayItemImagePreview(url) {
+function renderDisplayItemImagePreview(url, mediaType = displayItemForm.elements.media_type.value) {
   const image = displayItemImagePreview.querySelector("img");
-  const hasImage = Boolean(url);
-  displayItemImagePreview.classList.toggle("has-image", hasImage);
-  if (hasImage) image.src = url;
-  else image.removeAttribute("src");
+  const video = displayItemImagePreview.querySelector("video");
+  const hasMedia = Boolean(url);
+  const useVideo = hasMedia && mediaType === "video";
+  displayItemImagePreview.classList.toggle("has-image", hasMedia);
+  image.hidden = !hasMedia || useVideo;
+  video.hidden = !useVideo;
+  video.pause();
+  if (useVideo) {
+    if (video.getAttribute("src") !== url) { video.src = url; video.load(); }
+    image.removeAttribute("src");
+  } else {
+    video.removeAttribute("src");
+    video.load();
+    if (hasMedia) image.src = url;
+    else image.removeAttribute("src");
+  }
 }
 
-displayItemForm.elements.image_url.addEventListener("input", () => {
-  renderDisplayItemImagePreview(displayItemForm.elements.image_url.value.trim());
-});
+function sourceDimensions(url, mediaType) {
+  return new Promise((resolve, reject) => {
+    const video = mediaType === "video";
+    const media = document.createElement(video ? "video" : "img");
+    if (video) media.preload = "metadata";
+    let settled = false;
+    const finish = (error) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      const width = video ? media.videoWidth : media.naturalWidth;
+      const height = video ? media.videoHeight : media.naturalHeight;
+      if (video) { media.pause(); media.removeAttribute("src"); media.load(); }
+      if (error || !width || !height) reject(new Error("尺寸无法识别，已保守设为仅曲末展示。"));
+      else resolve({ width, height });
+    };
+    const timer = setTimeout(() => finish(true), 10000);
+    media.addEventListener(video ? "loadedmetadata" : "load", () => finish(false), { once: true });
+    media.addEventListener("error", () => finish(true), { once: true });
+    media.src = url;
+  });
+}
 
-displayItemForm.elements.image_file.addEventListener("change", () => {
+["media_url", "media_type"].forEach((key) => displayItemForm.elements[key].addEventListener("input", () => {
+  renderDisplayItemImagePreview(displayItemPreviewObjectUrl || displayItemForm.elements.media_url.value.trim());
+}));
+
+displayItemForm.elements.media_file.addEventListener("change", () => {
   if (displayItemPreviewObjectUrl) URL.revokeObjectURL(displayItemPreviewObjectUrl);
-  const file = displayItemForm.elements.image_file.files[0];
+  const file = displayItemForm.elements.media_file.files[0];
   displayItemPreviewObjectUrl = file ? URL.createObjectURL(file) : "";
-  renderDisplayItemImagePreview(
-    displayItemPreviewObjectUrl || displayItemForm.elements.image_url.value.trim()
-  );
+  if (file) displayItemForm.elements.media_type.value = file.type.startsWith("video/") || /\.(mp4|webm|mov|m4v)$/i.test(file.name) ? "video" : "image";
+  renderDisplayItemImagePreview(displayItemPreviewObjectUrl || displayItemForm.elements.media_url.value.trim());
 });
 
 displayItemForm.addEventListener("submit", async (event) => {
@@ -720,45 +745,44 @@ displayItemForm.addEventListener("submit", async (event) => {
   const data = formPayload(displayItemForm);
   const itemId = data.id;
   delete data.id;
-  delete data.image_file;
+  delete data.media_file;
   data.enabled = displayItemForm.elements.enabled.checked;
   data.priority = Number(data.priority || 0);
-  data.display_seconds = Number(data.display_seconds || 10);
+  data.display_seconds = Number(data.display_seconds || 20);
+  data.media_width = data.media_height = 0;
+  const button = displayItemForm.querySelector('[type="submit"]');
+  button.disabled = true;
+  let dimensionWarning = "";
   try {
-    const imageFile = displayItemForm.elements.image_file.files[0];
-    if (imageFile) {
-      displayItemMessage.textContent = "正在上传图片…";
-      const uploadResponse = await fetch("/api/media", {
-        method: "PUT",
-        headers: {
-          "Content-Type": imageFile.type || "application/octet-stream",
-          "X-Filename": encodeURIComponent(imageFile.name),
-        },
-        body: imageFile,
+    const file = displayItemForm.elements.media_file.files[0];
+    if (file) {
+      displayItemMessage.textContent = "正在上传素材…";
+      const upload = await requestJSON("/api/media", {
+        method: "PUT", headers: { "Content-Type": file.type || "application/octet-stream", "X-Filename": encodeURIComponent(file.name) }, body: file,
       });
-      const upload = await uploadResponse.json();
-      if (!uploadResponse.ok) {
-        throw new Error(upload.error || `upload failed: ${uploadResponse.status}`);
-      }
-      if (upload.media_type !== "image") {
-        throw new Error("豆子／活动内容只能上传图片素材。");
-      }
-      data.image_url = upload.url;
-      displayItemForm.elements.image_url.value = upload.url;
+      data.media_url = upload.url;
+      data.media_type = upload.media_type;
+      displayItemForm.elements.media_url.value = upload.url;
+      displayItemForm.elements.media_type.value = upload.media_type;
     }
-    const method = itemId ? "PUT" : "POST";
-    const url = itemId ? `/api/display-items/${itemId}` : "/api/display-items";
-    await requestJSON(url, {
-      method,
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(data),
+    if (data.media_url) {
+      displayItemMessage.textContent = "正在识别素材尺寸…";
+      try {
+        const dimensions = file ? await mediaFileDimensions(file) : await sourceDimensions(data.media_url, data.media_type);
+        data.media_width = dimensions.width;
+        data.media_height = dimensions.height;
+      } catch (error) { dimensionWarning = error.message; }
+    }
+    const saved = await requestJSON(itemId ? `/api/display-items/${itemId}` : "/api/display-items", {
+      method: itemId ? "PUT" : "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(data),
     });
+    activeContentCategory = saved.category;
+    updateContentTabs();
     await loadDisplayItems();
     resetDisplayItemForm();
-    displayItemMessage.textContent = itemId ? "内容已更新。" : "内容已新增。";
-  } catch (error) {
-    displayItemMessage.textContent = error.message;
-  }
+    displayItemMessage.textContent = `${itemId ? "内容已更新" : "内容已新增"}，中段／曲末共用。${dimensionWarning || saved.midinsert_note || ""}`;
+  } catch (error) { displayItemMessage.textContent = error.message; }
+  finally { button.disabled = false; }
 });
 
 displayItemTableBody.addEventListener("click", async (event) => {
@@ -767,37 +791,44 @@ displayItemTableBody.addEventListener("click", async (event) => {
   const record = displayItems.find((item) => item.id === Number(button.dataset.displayItemId));
   if (!record) return;
   const action = button.dataset.displayItemAction;
-  if (action === "edit") {
-    editDisplayItem(record);
-    return;
-  }
-  if (action === "delete" && !window.confirm(`确定删除“${record.name}”吗？`)) return;
+  if (action === "edit") { editDisplayItem(record); return; }
+  if (action === "delete" && !window.confirm(`确定删除“${record.name}”吗？删除后两处都不再展示。`)) return;
   try {
-    if (action === "preview") {
-      await postJSON(`/api/display-items/${record.id}/preview`, {});
-      displayItemMessage.textContent = `正在预览“${record.name}”。`;
+    if (action === "preview" || action === "preview-mid") {
+      await postJSON(`/api/display-items/${record.id}/${action}`, {});
+      displayItemMessage.textContent = `正在${action === "preview-mid" ? "中段" : "全屏"}预览“${record.name}”。完成后请恢复自动运行。`;
     } else if (action === "toggle") {
-      await requestJSON(`/api/display-items/${record.id}`, {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ enabled: !record.enabled }),
-      });
+      await requestJSON(`/api/display-items/${record.id}`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ enabled: !record.enabled }) });
       await loadDisplayItems();
     } else if (action === "delete") {
       await requestJSON(`/api/display-items/${record.id}`, { method: "DELETE" });
       await loadDisplayItems();
+      if (String(record.id) === displayItemForm.elements.id.value) resetDisplayItemForm();
       displayItemMessage.textContent = "内容已删除。";
     }
-  } catch (error) {
-    displayItemMessage.textContent = error.message;
-  }
+  } catch (error) { displayItemMessage.textContent = error.message; }
 });
 
+function updateContentTabs() {
+  document.querySelectorAll("[data-content-category]").forEach((button) => {
+    const active = button.dataset.contentCategory === activeContentCategory;
+    button.classList.toggle("is-active", active);
+    button.setAttribute("aria-pressed", String(active));
+  });
+}
+
+document.querySelectorAll("[data-content-category]").forEach((button) => button.addEventListener("click", () => {
+  activeContentCategory = button.dataset.contentCategory;
+  updateContentTabs();
+  renderDisplayItems();
+  if (!displayItemForm.elements.id.value) resetDisplayItemForm();
+}));
 document.querySelector("#new-display-item").addEventListener("click", () => {
   resetDisplayItemForm();
   displayItemForm.scrollIntoView({ behavior: "smooth", block: "start" });
 });
 document.querySelector("#cancel-display-item-edit").addEventListener("click", resetDisplayItemForm);
+resetDisplayItemForm();
 
 document.querySelector(".transport").addEventListener("click", async (event) => {
   const button = event.target.closest("button[data-action]");
@@ -825,7 +856,7 @@ document.querySelector(".transport").addEventListener("click", async (event) => 
         playback_status: "playing",
       });
       message.textContent = state.display?.insert_source === "scheduler"
-        ? `已触发自动插播：${state.display.display_item_name || "豆子／活动"}。`
+        ? `已触发自动插播：${state.display.display_item_name || "活动／推荐"}。`
         : "已模拟自然结束；当前规则下没有触发插播。";
     } catch (error) {
       message.textContent = error.message;
@@ -865,7 +896,7 @@ loadArtistEvents().catch((error) => {
   eventTableBody.replaceChildren();
   const row = document.createElement("tr");
   const failed = cell(error.message, "empty-cell");
-  failed.colSpan = 5;
+  failed.colSpan = 4;
   row.append(failed);
   eventTableBody.append(row);
 });
@@ -878,106 +909,4 @@ loadDisplayItems().catch((error) => {
   displayItemTableBody.append(row);
 });
 connectEvents();
-
-// ---- R9 中段插播素材库 ----
-const insertMediaForm = document.querySelector("#insert-media-form");
-const insertMediaMessage = document.querySelector("#insert-media-message");
-const insertMediaList = document.querySelector("#insert-media-list");
-const INSERT_SIZE_LABELS = { mini: "最小", tiny: "更小", small: "小", medium: "中", large: "大", fill: "铺满" };
-
-function renderInsertMedia(items) {
-  insertMediaList.replaceChildren();
-  if (!items.length) {
-    const empty = document.createElement("p");
-    empty.className = "field-note";
-    empty.textContent = "素材库为空。到触发点将静默不插播。";
-    insertMediaList.append(empty);
-    return;
-  }
-  items.forEach((record) => {
-    const row = document.createElement("div");
-    row.className = "list-row";
-    const info = document.createElement("div");
-    const title = document.createElement("strong");
-    title.textContent = record.name || record.media_url;
-    const meta = document.createElement("span");
-    meta.className = "field-note";
-    const hold = record.hold_seconds ? `${record.hold_seconds}s` : "全局";
-    const src = record.source_item_id ? " · 来自全屏内容" : "";
-    const state = record.enabled ? (record.eligible ? "启用中" : "启用(不在有效期)") : "已禁用";
-    meta.textContent = `${record.media_type} · ${record.aspect} · ${INSERT_SIZE_LABELS[record.size] || record.size} · 停留${hold} · ${state}${src}`;
-    info.append(title, document.createElement("br"), meta);
-
-    const actions = document.createElement("div");
-    const toggle = document.createElement("button");
-    toggle.type = "button";
-    toggle.className = "ghost-button";
-    toggle.textContent = record.enabled ? "禁用" : "启用";
-    toggle.addEventListener("click", async () => {
-      try {
-        await requestJSON(`/api/insert-media/${record.id}`, {
-          method: "PUT",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ enabled: !record.enabled }),
-        });
-        await loadInsertMedia();
-      } catch (error) {
-        insertMediaMessage.textContent = error.message;
-      }
-    });
-    const del = document.createElement("button");
-    del.type = "button";
-    del.className = "ghost-button";
-    del.textContent = "删除";
-    del.addEventListener("click", async () => {
-      try {
-        await requestJSON(`/api/insert-media/${record.id}`, { method: "DELETE" });
-        await loadInsertMedia();
-      } catch (error) {
-        insertMediaMessage.textContent = error.message;
-      }
-    });
-    actions.append(toggle, del);
-    row.append(info, actions);
-    insertMediaList.append(row);
-  });
-}
-
-async function loadInsertMedia() {
-  const result = await requestJSON("/api/insert-media", { cache: "no-store" });
-  renderInsertMedia(result.items || []);
-}
-
-insertMediaForm.addEventListener("submit", async (event) => {
-  event.preventDefault();
-  const el = insertMediaForm.elements;
-  const payload = {
-    name: el.name.value.trim(),
-    media_type: el.media_type.value,
-    media_url: el.media_url.value.trim(),
-    aspect: el.aspect.value,
-    size: el.size.value,
-    enabled: el.enabled.checked,
-    active_from: el.active_from.value,
-    active_until: el.active_until.value,
-  };
-  const hold = el.hold_seconds.value.trim();
-  payload.hold_seconds = hold ? Number(hold) : null;
-  try {
-    await requestJSON("/api/insert-media", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(payload),
-    });
-    insertMediaMessage.textContent = "已新增插播素材。";
-    insertMediaForm.reset();
-    await loadInsertMedia();
-  } catch (error) {
-    insertMediaMessage.textContent = error.message;
-  }
-});
-
-loadInsertMedia().catch((error) => {
-  insertMediaMessage.textContent = error.message;
-});
 

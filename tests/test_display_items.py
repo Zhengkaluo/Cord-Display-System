@@ -3,6 +3,7 @@ from __future__ import annotations
 import tempfile
 import unittest
 import sqlite3
+from contextlib import closing
 from datetime import date
 from pathlib import Path
 
@@ -120,7 +121,7 @@ class DisplayItemStoreTestCase(unittest.TestCase):
         self.temporary.cleanup()
         self.temporary = tempfile.TemporaryDirectory()
         database_path = Path(self.temporary.name) / "legacy.db"
-        with sqlite3.connect(database_path) as connection:
+        with closing(sqlite3.connect(database_path)) as connection, connection:
             connection.execute(
                 """
                 CREATE TABLE display_items (

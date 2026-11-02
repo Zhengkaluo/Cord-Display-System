@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from .position_reliability import evaluate_position_reliability, format_skip_log
+from .media_metadata import media_aspect, midinsert_eligible
 
 
 PLAYBACK_STATUSES = {"playing", "paused", "stopped"}
@@ -67,6 +68,8 @@ CONTENT_FIELDS = {
         "callout",
         "footer",
         "image_url",
+        "media_url",
+        "media_type",
     },
     "store_event": {
         "kind",
@@ -76,6 +79,8 @@ CONTENT_FIELDS = {
         "callout",
         "footer",
         "image_url",
+        "media_url",
+        "media_type",
     },
 }
 TRACK_STRING_FIELDS = {
@@ -105,7 +110,7 @@ def _track_id(track: dict[str, Any]) -> str:
 def initial_state() -> dict[str, Any]:
     now = _utc_now()
     return {
-        "schema_version": "1.3",
+        "schema_version": "1.4",
         "revision": 1,
         "updated_at": now,
         "track": {
@@ -381,14 +386,12 @@ class StateStore:
         config_path: Path | None = None,
         artist_event_matcher: Callable[[str], dict[str, Any] | None] | None = None,
         display_item_provider: Callable[[], list[dict[str, Any]]] | None = None,
-        insert_media_provider: Callable[[], list[dict[str, Any]]] | None = None,
         randomizer: random.Random | None = None,
     ) -> None:
         self._state = initial_state()
         self._config_path = config_path
         self._artist_event_matcher = artist_event_matcher
         self._display_item_provider = display_item_provider
-        self._insert_media_provider = insert_media_provider
         self._randomizer = randomizer or random.Random()
         self._lock = threading.RLock()
         self._subscribers: set[queue.Queue[dict[str, Any]]] = set()
@@ -398,6 +401,9 @@ class StateStore:
         self._hourly_inserts: deque[tuple[float, float]] = deque()
         self._midinsert_timer: threading.Timer | None = None
         self._midinsert_cursor: int = 0
+        self._last_content_media_url = ""
+        self._insert_generation = 0
+        self._midinsert_generation = 0
         self._midinsert_triggered_identity: tuple[str, str, str] | None = None
         self._midinsert_last_skip_identity: tuple[str, str, str] | None = None
         self._observed_track_identity = self._track_identity(self._state["track"])
@@ -524,6 +530,9 @@ class StateStore:
             if not config["auto_insert_enabled"] and self._scheduled_insert_active_locked():
                 self._cancel_insert_timer_locked()
                 self._apply_artist_match_locked()
+            if not config["midinsert_enabled"]:
+                self._cancel_midinsert_timer_locked()
+                self._clear_midinsert_display_locked()
             self._persist_settings_locked()
             return self._commit_locked()
 
@@ -549,6 +558,8 @@ class StateStore:
             ):
                 raise StateValidationError("ambient_media_url is required before entering ambient mode")
             self._cancel_insert_timer_locked()
+            self._cancel_midinsert_timer_locked()
+            self._clear_midinsert_display_locked()
             display = copy.deepcopy(self._state["display"])
             display["control_mode"] = control_mode
             if control_mode == "auto":
@@ -574,6 +585,8 @@ class StateStore:
     def preview_artist_event(self, event: dict[str, Any]) -> dict[str, Any]:
         with self._lock:
             self._cancel_insert_timer_locked()
+            self._cancel_midinsert_timer_locked()
+            self._clear_midinsert_display_locked()
             self._state["content"]["artist_notice"] = self._notice_from_event(event)
             display = copy.deepcopy(self._state["display"])
             display.update(
@@ -597,6 +610,8 @@ class StateStore:
     def preview_display_item(self, item: dict[str, Any]) -> dict[str, Any]:
         with self._lock:
             self._cancel_insert_timer_locked()
+            self._cancel_midinsert_timer_locked()
+            self._clear_midinsert_display_locked()
             mode = str(item.get("category") or "promotion")
             if mode not in {"promotion", "store_event"}:
                 mode = "promotion"
@@ -620,8 +635,39 @@ class StateStore:
             self._state["display"] = display
             return self._commit_locked()
 
-    def finish_scheduled_insert(self) -> dict[str, Any]:
+    def preview_midinsert(self, item: dict[str, Any]) -> dict[str, Any]:
+        if not midinsert_eligible(item):
+            raise StateValidationError("该素材为16:9或尺寸未确认，中段跳过；请使用全屏预览。")
         with self._lock:
+            self._cancel_insert_timer_locked()
+            self._cancel_midinsert_timer_locked()
+            self._clear_midinsert_display_locked()
+            self._apply_artist_match_locked()
+            self._state["display"]["control_mode"] = "manual"
+            pool_provider = self._display_item_provider
+            try:
+                self._display_item_provider = lambda: [item]
+                self._try_start_midinsert_locked(self._track_identity(self._state["track"]))
+            finally:
+                self._display_item_provider = pool_provider
+            return self._commit_locked()
+
+    def content_changed(self, item_id: int, removed: bool = False) -> dict[str, Any]:
+        with self._lock:
+            display = self._state["display"]
+            if removed and display.get("midinsert_media_id") == item_id:
+                self._cancel_midinsert_timer_locked()
+                self._clear_midinsert_display_locked()
+            if removed and display.get("display_item_id") == item_id:
+                self._cancel_insert_timer_locked()
+                self._apply_artist_match_locked()
+            # Editing an active item does not mutate its playback snapshot or deadline.
+            return self._commit_locked()
+
+    def finish_scheduled_insert(self, generation: int | None = None) -> dict[str, Any]:
+        with self._lock:
+            if generation is not None and generation != self._insert_generation:
+                return copy.deepcopy(self._state)
             if not self._scheduled_insert_active_locked():
                 return copy.deepcopy(self._state)
             self._cancel_insert_timer_locked()
@@ -684,6 +730,8 @@ class StateStore:
             "callout": str(item.get("callout") or ""),
             "footer": str(item.get("footer") or ""),
             "image_url": str(item.get("image_url") or ""),
+            "media_url": str(item.get("media_url") or item.get("image_url") or ""),
+            "media_type": str(item.get("media_type") or "image"),
         }
 
     @staticmethod
@@ -721,6 +769,7 @@ class StateStore:
         stopped = current.get("playback_status") == "stopped"
         restarted = (
             current.get("playback_status") == "playing"
+            and isinstance(position, (int, float))
             and isinstance(current.get("position"), (int, float))
             and current["position"] + 6 < position
         )
@@ -752,7 +801,8 @@ class StateStore:
             return False
         candidates = [
             item for item in items if int(item["id"]) != self._last_display_item_id
-        ] or items
+            and (not self._last_content_media_url or str(item.get("media_url") or item.get("image_url") or "") != self._last_content_media_url)
+        ] or [item for item in items if int(item["id"]) != self._last_display_item_id] or items
         minimum_priority = min(int(item.get("priority") or 0) for item in candidates)
         weights = [
             1 + (int(item.get("priority") or 0) - minimum_priority) / 25
@@ -762,7 +812,7 @@ class StateStore:
         mode = str(item.get("category") or "promotion")
         if mode not in {"promotion", "store_event"}:
             mode = "promotion"
-        duration = int(item.get("display_seconds") or 10)
+        duration = int(item.get("display_seconds") or 20)
 
         while self._hourly_inserts and now - self._hourly_inserts[0][0] >= 3600:
             self._hourly_inserts.popleft()
@@ -771,6 +821,8 @@ class StateStore:
         if hourly_budget <= 0 or used_seconds + duration > hourly_budget:
             return False
 
+        self._cancel_midinsert_timer_locked()
+        self._clear_midinsert_display_locked()
         self._state["content"][mode] = self._fullscreen_content_from_item(item)
         self._state["display"].update(
             {
@@ -790,15 +842,19 @@ class StateStore:
             }
         )
         self._last_display_item_id = int(item["id"])
+        self._last_content_media_url = str(item.get("media_url") or item.get("image_url") or "")
         self._last_auto_insert_monotonic = now
         self._hourly_inserts.append((now, duration))
-        timer = threading.Timer(duration, self.finish_scheduled_insert)
+        self._cancel_insert_timer_locked()
+        generation = self._insert_generation
+        timer = threading.Timer(duration, self.finish_scheduled_insert, args=(generation,))
         timer.daemon = True
         self._insert_timer = timer
         timer.start()
         return True
 
     def _cancel_insert_timer_locked(self) -> None:
+        self._insert_generation += 1
         if self._insert_timer:
             self._insert_timer.cancel()
             self._insert_timer = None
@@ -868,9 +924,9 @@ class StateStore:
         self._try_start_midinsert_locked(identity)
 
     def _try_start_midinsert_locked(self, identity: tuple[str, str, str]) -> None:
-        if not self._insert_media_provider:
+        if not self._display_item_provider:
             return
-        pool = self._insert_media_provider()
+        pool = sorted((item for item in self._display_item_provider() if midinsert_eligible(item)), key=lambda item: int(item["id"]))
         if not pool:
             # 空池 / 全失效：静默不插播，标记本曲已判定避免重复评估。
             self._midinsert_triggered_identity = identity
@@ -881,9 +937,13 @@ class StateStore:
         media = pool[self._midinsert_cursor]
         self._midinsert_cursor = (self._midinsert_cursor + 1) % len(pool)
 
-        config = self._state["config"]
-        hold = media.get("hold_seconds")
-        hold_seconds = float(hold) if hold else float(config.get("insert_hold_seconds", 20))
+        if len(pool) > 1 and str(media.get("media_url") or "") == self._last_content_media_url:
+            alternatives = [item for item in pool if item["media_url"] != self._last_content_media_url]
+            if alternatives:
+                media = alternatives[0]
+                self._midinsert_cursor = (pool.index(media) + 1) % len(pool)
+        hold_seconds = float(media.get("display_seconds") or 20)
+        self._last_content_media_url = str(media["media_url"])
 
         self._state["display"].update(
             {
@@ -891,8 +951,8 @@ class StateStore:
                 "midinsert_media_id": media.get("id"),
                 "midinsert_media_url": str(media.get("media_url") or ""),
                 "midinsert_media_type": str(media.get("media_type") or "image"),
-                "midinsert_aspect": str(media.get("aspect") or "1:1"),
-                "midinsert_size": str(media.get("size") or "medium"),
+                "midinsert_aspect": str(media_aspect(media) or 1),
+                "midinsert_size": str(self._state["config"].get("visual_size") or "medium"),
                 "midinsert_ends_at": (
                     datetime.now(timezone.utc) + timedelta(seconds=hold_seconds)
                 ).isoformat(timespec="seconds"),
@@ -901,14 +961,17 @@ class StateStore:
         self._midinsert_triggered_identity = identity
 
         self._cancel_midinsert_timer_locked()
-        timer = threading.Timer(hold_seconds, self.finish_midinsert)
+        generation = self._midinsert_generation
+        timer = threading.Timer(hold_seconds, self.finish_midinsert, args=(generation,))
         timer.daemon = True
         self._midinsert_timer = timer
         timer.start()
 
-    def finish_midinsert(self) -> dict[str, Any]:
+    def finish_midinsert(self, generation: int | None = None) -> dict[str, Any]:
         """定时器回调：绝对停留时长走完，左侧回落到当时有效的常态视觉。"""
         with self._lock:
+            if generation is not None and generation != self._midinsert_generation:
+                return copy.deepcopy(self._state)
             self._cancel_midinsert_timer_locked()
             if not self._state["display"].get("midinsert_active"):
                 return self._commit_locked()
@@ -916,6 +979,7 @@ class StateStore:
             return self._commit_locked()
 
     def _cancel_midinsert_timer_locked(self) -> None:
+        self._midinsert_generation += 1
         if self._midinsert_timer:
             self._midinsert_timer.cancel()
             self._midinsert_timer = None

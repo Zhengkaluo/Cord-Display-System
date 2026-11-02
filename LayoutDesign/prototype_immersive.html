@@ -1,0 +1,193 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CORD Display · 方向一 沉浸式布局原型</title>
+<style>
+  :root {
+    --ink: #040000;
+    --paper: #d9c486;
+    --cream: #f3ecdc;
+    --brick: #b03d25;
+    --khaki: #d9c486;
+    --gold: #e0a83a;
+    --sans: Inter, "Helvetica Neue", Arial, "PingFang SC", "Microsoft YaHei", sans-serif;
+    --serif: Georgia, "Songti SC", serif;
+  }
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  html, body { width: 100%; height: 100%; background: var(--ink); overflow: hidden; }
+  body { font-family: var(--sans); color: var(--cream); }
+
+  /* 16:9 舞台 */
+  .stage {
+    position: relative;
+    width: 100vw; height: 100vh;
+    min-width: 960px; min-height: 540px;
+    overflow: hidden;
+    isolation: isolate;
+  }
+
+  /* 全出血封面背景层：铺满 + 虚化 + 暗化，营造氛围 */
+  .bg {
+    position: absolute; inset: 0;
+    background-image: var(--cover);
+    background-size: cover;
+    background-position: center;
+    filter: blur(28px) brightness(0.55) saturate(1.05);
+    transform: scale(1.12);
+    z-index: 0;
+  }
+  /* 品牌色渐变压暗层：左下深、右上透，保证文字对比度 + 品牌暖调 */
+  .scrim {
+    position: absolute; inset: 0; z-index: 1;
+    background:
+      linear-gradient(105deg, rgba(4,0,0,0.82) 0%, rgba(4,0,0,0.45) 42%, rgba(4,0,0,0.12) 100%),
+      linear-gradient(0deg, rgba(4,0,0,0.75) 0%, rgba(4,0,0,0) 55%);
+  }
+
+  /* 前景内容层 */
+  .content {
+    position: absolute; inset: 0; z-index: 2;
+    display: grid;
+    grid-template-columns: 1.15fr 0.85fr;
+    align-items: center;
+    padding: 6vh 6vw;
+    gap: 4vw;
+  }
+
+  /* 左：信息主区 */
+  .info { max-width: 46vw; }
+  .topline {
+    display: flex; align-items: center; gap: 1rem;
+    letter-spacing: 0.42em; font-size: 1.05vw; font-weight: 600;
+    color: rgba(243,236,220,0.72); text-transform: uppercase;
+    margin-bottom: 3.2vh;
+  }
+  .topline .dot { width: 0.55vw; height: 0.55vw; border-radius: 50%; background: var(--gold); box-shadow: 0 0 12px var(--gold); }
+
+  .title {
+    font-family: var(--serif);
+    font-size: 6.4vw; line-height: 0.98; font-weight: 700;
+    letter-spacing: -0.01em;
+    text-shadow: 0 4px 40px rgba(0,0,0,0.5);
+    margin-bottom: 1.6vh;
+  }
+  .artist { font-size: 2.1vw; color: var(--paper); font-weight: 500; letter-spacing: 0.02em; }
+  .album  { font-size: 1.15vw; color: rgba(243,236,220,0.55); margin-top: 0.6vh; letter-spacing: 0.16em; text-transform: uppercase; }
+
+  /* 演出提示：玻璃质感悬浮块 */
+  .notice {
+    margin-top: 4vh;
+    display: inline-flex; flex-direction: column; gap: 0.5vh;
+    padding: 1.8vh 1.6vw;
+    border-left: 3px solid var(--gold);
+    background: rgba(224,168,58,0.10);
+    backdrop-filter: blur(8px);
+    border-radius: 4px;
+  }
+  .notice .n-eyebrow { letter-spacing: 0.32em; font-size: 0.92vw; color: var(--gold); font-weight: 700; text-transform: uppercase; }
+  .notice .n-main { font-family: var(--serif); font-size: 1.7vw; color: var(--cream); }
+  .notice .n-meta { font-size: 0.95vw; color: rgba(243,236,220,0.7); letter-spacing: 0.05em; }
+
+  /* 右：清晰的小封面卡（单焦点，参考4 的方形 + 细边框） */
+  .cover-wrap { display: flex; justify-content: center; align-items: center; }
+  .cover-card {
+    width: 26vw; aspect-ratio: 1/1;
+    background-image: var(--cover);
+    background-size: cover; background-position: center;
+    border: 6px solid rgba(243,236,220,0.9);
+    box-shadow: 0 24px 80px rgba(0,0,0,0.55);
+    border-radius: 2px;
+  }
+
+  /* 底部悬浮进度条 */
+  .playbar {
+    position: absolute; left: 6vw; right: 6vw; bottom: 5vh; z-index: 3;
+    display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: 1.4vw;
+  }
+  .playbar .status { letter-spacing: 0.3em; font-size: 0.95vw; color: rgba(243,236,220,0.8); text-transform: uppercase; white-space: nowrap; }
+  .track {
+    height: 4px; border-radius: 4px; background: rgba(243,236,220,0.22); position: relative; overflow: hidden;
+  }
+  .track > i { position: absolute; left: 0; top: 0; bottom: 0; width: 44%; background: var(--gold); box-shadow: 0 0 16px var(--gold); }
+  .times { display: flex; gap: 1vw; font-variant-numeric: tabular-nums; font-size: 1vw; color: rgba(243,236,220,0.85); white-space: nowrap; }
+
+  /* 右上角品牌标识 */
+  .brand {
+    position: absolute; top: 5vh; right: 6vw; z-index: 3;
+    display: flex; align-items: center; gap: 0.8vw;
+    letter-spacing: 0.3em; font-size: 1vw; color: rgba(243,236,220,0.85); text-transform: uppercase;
+  }
+  .brand .pill { padding: 0.5vh 0.9vw; border: 1px solid rgba(243,236,220,0.4); border-radius: 999px; font-size: 0.8vw; }
+
+  /* 切换按钮（仅原型用，非最终功能） */
+  .switcher { position: absolute; top: 5vh; left: 6vw; z-index: 5; display: flex; gap: 0.5rem; }
+  .switcher button {
+    font-family: var(--sans); font-size: 12px; letter-spacing: 0.1em; cursor: pointer;
+    padding: 6px 12px; border-radius: 999px; border: 1px solid rgba(243,236,220,0.35);
+    background: rgba(4,0,0,0.4); color: var(--cream);
+  }
+  .switcher button.on { background: var(--gold); color: var(--ink); border-color: var(--gold); }
+</style>
+</head>
+<body>
+  <div class="stage" id="stage" style="--cover:url('cover_demo.png')">
+    <div class="bg"></div>
+    <div class="scrim"></div>
+
+    <div class="switcher">
+      <button id="btn-dark" class="on">暗色示例</button>
+      <button id="btn-warm">暖调示例</button>
+    </div>
+
+    <div class="brand">
+      <span>NOW PLAYING IN CORD</span>
+      <span class="pill">LIVE</span>
+    </div>
+
+    <div class="content">
+      <div class="info">
+        <div class="topline"><span class="dot"></span><span>CORD SOUND · 正在播放</span></div>
+        <h1 class="title">Lonely God</h1>
+        <p class="artist">惘闻</p>
+        <p class="album">INSTRUMENTAL · POST-ROCK</p>
+
+        <div class="notice">
+          <span class="n-eyebrow">ARTIST IN TOWN</span>
+          <span class="n-main">惘闻 2026 巡演 · 深圳站</span>
+          <span class="n-meta">SEP 12 · 20:00 · HOU LIVE</span>
+        </div>
+      </div>
+
+      <div class="cover-wrap">
+        <div class="cover-card"></div>
+      </div>
+    </div>
+
+    <div class="playbar">
+      <span class="status">PLAYING</span>
+      <div class="track"><i></i></div>
+      <div class="times"><time>2:50</time><time>9:30</time></div>
+    </div>
+  </div>
+
+  <script>
+    const stage = document.getElementById('stage');
+    const bDark = document.getElementById('btn-dark');
+    const bWarm = document.getElementById('btn-warm');
+    document.querySelector('.scrim');
+    bDark.addEventListener('click', () => {
+      stage.querySelector('.scrim').style.background =
+        "linear-gradient(105deg, rgba(4,0,0,0.82) 0%, rgba(4,0,0,0.45) 42%, rgba(4,0,0,0.12) 100%), linear-gradient(0deg, rgba(4,0,0,0.75) 0%, rgba(4,0,0,0) 55%)";
+      document.body.style.color = "#f3ecdc";
+      bDark.classList.add('on'); bWarm.classList.remove('on');
+    });
+    bWarm.addEventListener('click', () => {
+      stage.querySelector('.scrim').style.background =
+        "linear-gradient(105deg, rgba(60,30,10,0.80) 0%, rgba(176,61,37,0.30) 45%, rgba(217,196,134,0.10) 100%), linear-gradient(0deg, rgba(4,0,0,0.7) 0%, rgba(4,0,0,0) 55%)";
+      bWarm.classList.add('on'); bDark.classList.remove('on');
+    });
+  </script>
+</body>
+</html>

@@ -74,7 +74,7 @@
             <h2>画面预览切换</h2>
           </div>
         </div>
-        <p class="field-note">自动运行时，音乐人演出会并入正在播放右侧；曲目自然结束后可低频插播有效的豆子／活动内容。下面的场景按钮只用于临时预览。</p>
+        <p class="field-note">自动运行时，音乐人演出会并入正在播放右侧；曲目自然结束后可低频插播有效的活动／推荐内容。下面的场景按钮只用于临时预览。</p>
         <div class="scene-buttons" aria-label="场景预览">
           <button type="button" data-control-mode="auto">恢复自动运行</button>
           <button type="button" data-scene-mode="now_playing">正在播放</button>
@@ -92,13 +92,13 @@
             <label class="enabled-field"><input name="auto_insert_enabled" type="checkbox" checked> 启用自然结束插播</label>
           </div>
           <div class="split-fields">
-            <label>同类最小间隔（分钟）<input name="insert_min_interval_minutes" type="number" min="0" max="120" step="1" value="20"></label>
+            <label>曲末插播最小间隔（分钟）<input name="insert_min_interval_minutes" type="number" min="0" max="120" step="1" value="20"></label>
             <label>每小时非音乐画面上限（%）<input name="non_music_hourly_max_percent" type="number" min="0" max="20" step="0.5" value="10"></label>
           </div>
           <div class="triple-fields">
             <label>中段插播最短曲长（秒）<input name="insert_min_song_seconds" type="number" min="0" max="86400" step="1" value="240"></label>
             <label>中段触发进度（%）<input name="insert_at_percent" type="number" min="0" max="100" step="1" value="50"></label>
-            <label>中段素材停留（秒）<input name="insert_hold_seconds" type="number" min="1" max="3600" step="1" value="20"></label>
+
           </div>
           <div class="split-fields">
             <label class="enabled-field"><input name="midinsert_enabled" type="checkbox"> 启用左侧中段插播</label>
@@ -108,63 +108,10 @@
             <label>时长上限（秒）<input name="duration_max_seconds" type="number" min="0" max="86400" step="1" value="1800"></label>
           </div>
           <p class="field-note">只有上一首已接近结尾并自然停止或进入下一首时才触发；暂停和歌曲中段手动切歌不会插播。系统会从有效的门店推荐／活动中随机混选且避免连续重复，优先级越高被选中的机会越大。</p>
-          <p class="field-note">左侧中段插播：启用后，够长的曲子播到「中段触发进度」时，左侧临时切到下方素材库中启用的素材，停留后切回封面；跨曲延续、一曲一次。时长下限/上限用于判定播放进度是否可信，超出区间的曲目不触发（会在后台日志打 [INSERT-SKIP]）。</p>
+          <p class="field-note">左侧中段插播：启用后，够长的曲子播到「中段触发进度」时，左侧临时显示统一内容库中的素材，停留时长与曲末共用；16:9 横版和尺寸未确认素材自动跳过，结束后恢复常态视觉；跨曲延续、一曲一次。时长下限/上限用于判定播放进度是否可信，超出区间的曲目不触发（会在后台日志打 [INSERT-SKIP]）。</p>
           <button class="primary-button" type="submit">保存插播规则</button>
           <p class="form-message" id="scheduler-message" role="status"></p>
         </form>
-      </section>
-
-      <section class="card">
-        <div class="section-heading">
-          <div>
-            <p class="eyebrow">INSERT MEDIA</p>
-            <h2>中段插播素材库</h2>
-          </div>
-        </div>
-        <p class="field-note">这里的素材用于左侧中段插播（独立于全屏内容库）。由全屏内容自动同步进来的素材默认禁用，请确认比例与停留时长后再启用。空库或全部禁用时到触发点静默不插播。</p>
-        <form id="insert-media-form" class="scheduler-form">
-          <div class="split-fields">
-            <label>名称<input name="name" type="text" maxlength="120" placeholder="可留空，默认取文件名"></label>
-            <label>素材类型
-              <select name="media_type">
-                <option value="image">图片</option>
-                <option value="video">视频（静音循环）</option>
-              </select>
-            </label>
-          </div>
-          <label>素材地址<input name="media_url" type="text" maxlength="4096" placeholder="/media/xxx.png 或 http(s)://..."></label>
-          <div class="triple-fields">
-            <label>比例
-              <select name="aspect">
-                <option value="1:1">1:1</option>
-                <option value="3:4">3:4</option>
-                <option value="4:3">4:3</option>
-                <option value="2:3">2:3</option>
-                <option value="9:16">9:16</option>
-                <option value="9:19.5">9:19.5</option>
-              </select>
-            </label>
-            <label>尺寸
-              <select name="size">
-                <option value="mini">最小</option>
-                <option value="tiny">更小</option>
-                <option value="small">小</option>
-                <option value="medium" selected>中</option>
-                <option value="large">大</option>
-                <option value="fill">铺满高度</option>
-              </select>
-            </label>
-            <label>停留时长（秒）<input name="hold_seconds" type="number" min="1" max="3600" step="1" placeholder="留空用全局"></label>
-          </div>
-          <div class="split-fields">
-            <label>生效起（可选）<input name="active_from" type="date"></label>
-            <label>生效止（可选）<input name="active_until" type="date"></label>
-          </div>
-          <label class="enabled-field"><input name="enabled" type="checkbox"> 启用该素材</label>
-          <button class="primary-button" type="submit">新增插播素材</button>
-          <p class="form-message" id="insert-media-message" role="status"></p>
-        </form>
-        <div id="insert-media-list" class="item-list" aria-label="中段插播素材列表"></div>
       </section>
 
       <section class="card visual-card">
@@ -304,12 +251,11 @@
                 <th>状态</th>
                 <th>音乐人 / 别名</th>
                 <th>演出</th>
-                <th>生效区间</th>
                 <th>操作</th>
               </tr>
             </thead>
             <tbody id="event-table-body">
-              <tr><td colspan="5" class="empty-cell">正在读取…</td></tr>
+              <tr><td colspan="4" class="empty-cell">正在读取…</td></tr>
             </tbody>
           </table>
         </div>
@@ -336,17 +282,12 @@
             <label>场地<input name="venue" maxlength="120"></label>
             <label>城市<input name="city" maxlength="120"></label>
           </div>
-          <div class="triple-fields">
-            <label>开始提示日期<input name="active_from" type="date"></label>
-            <label>停止提示日期<input name="active_until" type="date"></label>
-            <label>优先级<input name="priority" type="number" min="-100" max="100" step="1" value="0"></label>
-          </div>
           <div class="split-fields">
             <label>提示眉题<input name="eyebrow" maxlength="80" value="ARTIST IN TOWN"></label>
             <label>页脚说明<input name="footer" maxlength="160" value="UPCOMING PERFORMANCE · VERIFIED LISTING"></label>
           </div>
           <label>信息来源 / 备注<input name="source_note" maxlength="500" placeholder="仅后台核对使用，不显示在电视上"></label>
-          <p class="field-note">未填写“停止提示日期”时，演出日期当天结束后自动失效。多人署名会按 &amp;、feat.、/ 等分开匹配。</p>
+          <p class="field-note">保存后长期生效，演出日期仅用于展示；不需要时请手动停用或删除。每位音乐人请保持一条启用记录。多人署名会按 &amp;、feat.、/ 等分开匹配。</p>
           <div class="form-actions">
             <button class="primary-button" type="submit">保存演出</button>
             <button type="button" id="cancel-event-edit">清空</button>
@@ -358,12 +299,16 @@
       <section class="card display-items-card">
         <div class="section-heading">
           <div>
-            <p class="eyebrow">BEAN / EVENT LIBRARY</p>
-            <h2>豆子／活动内容库</h2>
+            <p class="eyebrow">ACTIVITY / RECOMMENDATION</p>
+            <h2>活动／推荐内容库</h2>
           </div>
           <button type="button" id="new-display-item">新增内容</button>
         </div>
-        <p class="event-match-status">可以同时维护多条内容；自动插播只会选择已启用且处于生效区间内的记录，也可以在这里逐条手动预览。</p>
+        <p class="event-match-status">图片与视频只维护一份，中段与曲末共用素材、启用状态、有效期和展示时长。16:9 素材仅用于曲末全屏；没有合适素材时中段静默跳过。</p>
+        <div class="content-tabs" role="group" aria-label="内容分类">
+          <button type="button" data-content-category="store_event" aria-pressed="true" class="is-active">活动</button>
+          <button type="button" data-content-category="promotion" aria-pressed="false">推荐</button>
+        </div>
         <div class="event-table-wrap">
           <table class="event-table display-item-table">
             <thead>
@@ -386,7 +331,7 @@
           <div class="form-title-row">
             <div>
               <p class="eyebrow">CONTENT EDITOR</p>
-              <h3 id="display-item-form-title">新增豆子／活动内容</h3>
+              <h3 id="display-item-form-title">新增活动／推荐内容</h3>
             </div>
             <label class="enabled-field"><input name="enabled" type="checkbox" checked> 启用</label>
           </div>
@@ -398,33 +343,36 @@
                 <option value="store_event">门店活动</option>
               </select>
             </label>
-            <label>内容类型
-              <select name="content_type">
-                <option value="bean">豆子</option>
-                <option value="event">门店活动</option>
+            <label>素材类型
+              <select name="media_type">
+                <option value="image">图片</option>
+                <option value="video">视频（静音循环）</option>
               </select>
             </label>
           </div>
           <div class="split-fields">
-            <label>图片地址（可选）<input name="image_url" maxlength="4096" placeholder="上传图片后自动填写，也可使用 https://…"></label>
-            <label>从本机选择图片<input name="image_file" type="file" accept="image/png,image/jpeg,image/webp,image/gif,image/svg+xml"></label>
+            <label>素材地址（可选）<input name="media_url" maxlength="4096" placeholder="上传后自动填写，也可使用 https://…"></label>
+            <label>从本机选择素材<input name="media_file" type="file" accept="image/png,image/jpeg,image/webp,image/gif,image/svg+xml,video/mp4,video/webm,video/quicktime,video/x-m4v"></label>
           </div>
-          <p class="field-note">配置图片后，电视端会按屏幕比例自动选择铺满裁切或完整显示并补边；推荐使用 16:9、16:10、9:16、4:3 或 3:4 素材。没有图片时使用下方文字生成品牌备用画面。</p>
+          <p class="field-note">素材比例自动识别，无需填写。16:9 横版（含约3%容差）中段跳过；其他已识别素材中段完整显示。视频在两处静音循环，到展示时长后结束。没有素材时，下方文字只用于曲末品牌备用画面。</p>
           <div class="display-item-image-preview" id="display-item-image-preview" aria-label="内容图片预览">
             <span>未选择图片，使用抽象图案母版</span>
             <img alt="内容图片预览">
+            <video muted loop controls playsinline preload="metadata" hidden></video>
           </div>
           <label>提示眉题<input name="eyebrow" maxlength="80"></label>
-          <label>主标题<textarea name="title" rows="2" maxlength="160" placeholder="无图片时必填；有图片时建议填写，换行会保留"></textarea></label>
+          <label>主标题<textarea name="title" rows="2" maxlength="160" placeholder="无素材时必填；有素材时可选，换行会保留"></textarea></label>
           <label>风味 / 活动信息<textarea name="details" rows="2" maxlength="240" placeholder="换行会保留"></textarea></label>
           <label>行动提示<input name="callout" maxlength="120"></label>
           <label>页脚说明<input name="footer" maxlength="120"></label>
           <div class="triple-fields">
             <label>开始生效日期<input name="active_from" type="date"></label>
             <label>停止生效日期<input name="active_until" type="date"></label>
-            <label>展示时长（秒）<input name="display_seconds" type="number" min="3" max="120" step="1" value="10"></label>
+            <label>共用展示时长（秒）<input name="display_seconds" type="number" min="3" max="3600" step="1" value="20"><small class="field-help">中段／曲末共用，新增默认20秒。</small></label>
           </div>
-          <label>随机优先级<input name="priority" type="number" min="-100" max="100" step="1" value="0"><small class="field-help">数值越高，被随机选中的机会越大；同优先级机会相同。</small></label>
+          <details><summary>高级设置</summary>
+            <label>曲末随机权重<input name="priority" type="number" min="-100" max="100" step="1" value="0"><small class="field-help">越高越容易在曲末选中；不影响中段轮换。</small></label>
+          </details>
           <div class="form-actions">
             <button class="primary-button" type="submit">保存内容</button>
             <button type="button" id="cancel-display-item-edit">清空</button>

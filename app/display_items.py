@@ -1,30 +1,27 @@
 from __future__ import annotations
 
 import sqlite3
+from contextlib import contextmanager, closing
 from datetime import date, datetime, timezone
 from pathlib import Path
 from typing import Any
 
+from .media_metadata import local_media_path, read_dimensions, media_aspect, midinsert_eligible
+
 
 ITEM_FIELDS = {
-    "name",
-    "category",
-    "content_type",
-    "eyebrow",
-    "title",
-    "details",
-    "callout",
-    "footer",
-    "image_url",
-    "active_from",
-    "active_until",
-    "enabled",
-    "priority",
-    "display_seconds",
+    "name", "category", "content_type", "eyebrow", "title", "details", "callout", "footer",
+    "media_url", "media_type", "media_width", "media_height", "image_url",
+    "active_from", "active_until", "enabled", "priority", "display_seconds",
 }
-TEXT_FIELDS = ITEM_FIELDS - {"enabled", "priority", "display_seconds"}
+TEXT_FIELDS = ITEM_FIELDS - {"enabled", "priority", "display_seconds", "media_width", "media_height"}
 CONTENT_TYPES = {"bean", "event"}
 CATEGORIES = {"promotion", "store_event"}
+DATABASE_FIELDS = (
+    "name", "category", "content_type", "eyebrow", "title", "details", "callout", "footer",
+    "image_url", "media_url", "media_type", "media_width", "media_height",
+    "active_from", "active_until", "enabled", "priority", "display_seconds",
+)
 
 
 class DisplayItemValidationError(ValueError):
@@ -35,12 +32,11 @@ def _date_value(value: Any, field: str) -> str:
     if not isinstance(value, str):
         raise DisplayItemValidationError(f"{field} must be a string")
     value = value.strip()
-    if not value:
-        return ""
-    try:
-        date.fromisoformat(value)
-    except ValueError as exc:
-        raise DisplayItemValidationError(f"{field} must use YYYY-MM-DD") from exc
+    if value:
+        try:
+            date.fromisoformat(value)
+        except ValueError as exc:
+            raise DisplayItemValidationError(f"{field} must use YYYY-MM-DD") from exc
     return value
 
 
@@ -50,26 +46,15 @@ def _validated_item(payload: dict[str, Any], existing: dict[str, Any] | None = N
     unknown = set(payload) - ITEM_FIELDS
     if unknown:
         raise DisplayItemValidationError(f"unknown display item fields: {', '.join(sorted(unknown))}")
-
     item = {
-        "name": "",
-        "category": "promotion",
-        "content_type": "bean",
-        "eyebrow": "NEW BEAN · CURRENT ROTATION",
-        "title": "",
-        "details": "",
-        "callout": "",
-        "footer": "ASK THE BARISTA · WHILE AVAILABLE",
-        "image_url": "",
-        "active_from": "",
-        "active_until": "",
-        "enabled": True,
-        "priority": 0,
-        "display_seconds": 10,
+        "name": "", "category": "promotion", "content_type": "bean",
+        "eyebrow": "NEW BEAN · CURRENT ROTATION", "title": "", "details": "", "callout": "",
+        "footer": "ASK THE BARISTA · WHILE AVAILABLE", "image_url": "", "media_url": "",
+        "media_type": "image", "media_width": 0, "media_height": 0,
+        "active_from": "", "active_until": "", "enabled": True, "priority": 0, "display_seconds": 20,
     }
     if existing:
         item.update({key: existing[key] for key in ITEM_FIELDS if key in existing})
-
     for field in TEXT_FIELDS:
         if field not in payload:
             continue
@@ -77,242 +62,236 @@ def _validated_item(payload: dict[str, Any], existing: dict[str, Any] | None = N
         if not isinstance(value, str):
             raise DisplayItemValidationError(f"{field} must be a string")
         value = value.strip()
-        max_length = 4096 if field == "image_url" else 1000
-        if len(value) > max_length:
+        if len(value) > (4096 if field in {"media_url", "image_url"} else 1000):
             raise DisplayItemValidationError(f"{field} is too long")
         item[field] = value
-    if existing is None and "category" not in payload:
+    if "image_url" in payload and "media_url" not in payload:
+        item["media_url"] = item["image_url"]
+        item["media_type"] = "image"
+    if "category" not in payload and existing is None:
         item["category"] = "store_event" if item["content_type"] == "event" else "promotion"
-    if item["content_type"] not in CONTENT_TYPES:
-        raise DisplayItemValidationError("content_type must be bean or event")
-    if item["category"] not in CATEGORIES:
-        raise DisplayItemValidationError("category must be promotion or store_event")
-    if item["image_url"] and not item["image_url"].startswith(("/media/", "http://", "https://")):
-        raise DisplayItemValidationError(
-            "image_url must be an http(s) URL or a local /media/ path"
-        )
+    elif "category" in payload and "content_type" not in payload:
+        item["content_type"] = "event" if item["category"] == "store_event" else "bean"
+    if item["content_type"] not in CONTENT_TYPES or item["category"] not in CATEGORIES:
+        raise DisplayItemValidationError("invalid content type or category")
+    if item["media_type"] not in {"image", "video"}:
+        raise DisplayItemValidationError("media_type must be image or video")
+    if item["media_url"] and not item["media_url"].startswith(("/media/", "http://", "https://")):
+        raise DisplayItemValidationError("media_url must be an http(s) URL or a local /media/ path")
+    if existing and (item["media_url"], item["media_type"]) != (existing["media_url"], existing["media_type"]):
+        item["media_width"] = item["media_height"] = 0
+    for field in ("media_width", "media_height"):
+        if field in payload:
+            value = payload[field]
+            if isinstance(value, bool) or not isinstance(value, int) or not 0 <= value <= 100000:
+                raise DisplayItemValidationError(f"{field} must be an integer between 0 and 100000")
+            item[field] = value
+    if bool(item["media_width"]) != bool(item["media_height"]):
+        raise DisplayItemValidationError("media_width and media_height must both be set or both be zero")
+    item["image_url"] = item["media_url"] if item["media_type"] == "image" else ""
     if "enabled" in payload:
         if not isinstance(payload["enabled"], bool):
             raise DisplayItemValidationError("enabled must be a boolean")
         item["enabled"] = payload["enabled"]
-    if "priority" in payload:
-        value = payload["priority"]
-        if isinstance(value, bool) or not isinstance(value, int) or not -100 <= value <= 100:
-            raise DisplayItemValidationError("priority must be an integer between -100 and 100")
-        item["priority"] = value
-    if "display_seconds" in payload:
-        value = payload["display_seconds"]
-        if isinstance(value, bool) or not isinstance(value, int) or not 3 <= value <= 120:
-            raise DisplayItemValidationError("display_seconds must be an integer between 3 and 120")
-        item["display_seconds"] = value
-
+    for field, minimum, maximum in (("priority", -100, 100), ("display_seconds", 3, 3600)):
+        if field in payload:
+            value = payload[field]
+            if isinstance(value, bool) or not isinstance(value, int) or not minimum <= value <= maximum:
+                raise DisplayItemValidationError(f"{field} must be an integer between {minimum} and {maximum}")
+            item[field] = value
     item["active_from"] = _date_value(item["active_from"], "active_from")
     item["active_until"] = _date_value(item["active_until"], "active_until")
     if item["active_from"] and item["active_until"] and item["active_from"] > item["active_until"]:
         raise DisplayItemValidationError("active_from cannot be later than active_until")
     if not item["name"]:
         raise DisplayItemValidationError("name is required")
-    if not item["title"] and not item["image_url"]:
-        raise DisplayItemValidationError("title or image_url is required")
+    if not item["title"] and not item["media_url"]:
+        raise DisplayItemValidationError("title or media_url is required")
     return item
 
 
 class DisplayItemStore:
-    def __init__(self, database_path: Path) -> None:
+    def __init__(self, database_path: Path, media_root: Path | None = None) -> None:
         self.database_path = database_path
+        self.media_root = media_root
         self.database_path.parent.mkdir(parents=True, exist_ok=True)
         self._initialize()
 
-    def _connect(self) -> sqlite3.Connection:
+    @contextmanager
+    def _connect(self):
         connection = sqlite3.connect(self.database_path, timeout=5)
         connection.row_factory = sqlite3.Row
         connection.execute("PRAGMA busy_timeout = 5000")
-        return connection
+        try:
+            with connection:
+                yield connection
+        finally:
+            connection.close()
 
     def _initialize(self) -> None:
         with self._connect() as connection:
+            exists = connection.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='display_items'").fetchone()
+            old_columns = {row["name"] for row in connection.execute("PRAGMA table_info(display_items)")}
+            if exists and "media_url" not in old_columns:
+                backup = self.database_path.with_name(self.database_path.name + ".pre-unified-v1.bak")
+                if not backup.exists():
+                    with closing(sqlite3.connect(backup)) as target:
+                        connection.backup(target)
             connection.execute(
-                """
-                CREATE TABLE IF NOT EXISTS display_items (
-                    id INTEGER PRIMARY KEY AUTOINCREMENT,
-                    name TEXT NOT NULL,
-                    category TEXT NOT NULL DEFAULT 'promotion',
-                    content_type TEXT NOT NULL,
-                    eyebrow TEXT NOT NULL DEFAULT '',
-                    title TEXT NOT NULL,
-                    details TEXT NOT NULL DEFAULT '',
-                    callout TEXT NOT NULL DEFAULT '',
-                    footer TEXT NOT NULL DEFAULT '',
-                    image_url TEXT NOT NULL DEFAULT '',
-                    active_from TEXT NOT NULL DEFAULT '',
-                    active_until TEXT NOT NULL DEFAULT '',
-                    enabled INTEGER NOT NULL DEFAULT 1,
-                    priority INTEGER NOT NULL DEFAULT 0,
-                    display_seconds INTEGER NOT NULL DEFAULT 10,
-                    created_at TEXT NOT NULL,
-                    updated_at TEXT NOT NULL
-                )
-                """
+                """CREATE TABLE IF NOT EXISTS display_items (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL,
+                    category TEXT NOT NULL DEFAULT 'promotion', content_type TEXT NOT NULL,
+                    eyebrow TEXT NOT NULL DEFAULT '', title TEXT NOT NULL,
+                    details TEXT NOT NULL DEFAULT '', callout TEXT NOT NULL DEFAULT '',
+                    footer TEXT NOT NULL DEFAULT '', image_url TEXT NOT NULL DEFAULT '',
+                    active_from TEXT NOT NULL DEFAULT '', active_until TEXT NOT NULL DEFAULT '',
+                    enabled INTEGER NOT NULL DEFAULT 1, priority INTEGER NOT NULL DEFAULT 0,
+                    display_seconds INTEGER NOT NULL DEFAULT 20, created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+                )"""
             )
-            columns = {
-                row["name"]
-                for row in connection.execute("PRAGMA table_info(display_items)").fetchall()
+            columns = {row["name"] for row in connection.execute("PRAGMA table_info(display_items)")}
+            additions = {
+                "image_url": "TEXT NOT NULL DEFAULT ''", "category": "TEXT NOT NULL DEFAULT 'promotion'",
+                "media_url": "TEXT NOT NULL DEFAULT ''", "media_type": "TEXT NOT NULL DEFAULT 'image'",
+                "media_width": "INTEGER NOT NULL DEFAULT 0", "media_height": "INTEGER NOT NULL DEFAULT 0",
+                "legacy_insert_id": "INTEGER", "migration_note": "TEXT NOT NULL DEFAULT ''",
             }
-            if "image_url" not in columns:
-                connection.execute(
-                    "ALTER TABLE display_items ADD COLUMN image_url TEXT NOT NULL DEFAULT ''"
-                )
+            for name, declaration in additions.items():
+                if name not in columns:
+                    connection.execute(f"ALTER TABLE display_items ADD COLUMN {name} {declaration}")
             if "category" not in columns:
-                connection.execute(
-                    "ALTER TABLE display_items ADD COLUMN category TEXT NOT NULL DEFAULT 'promotion'"
-                )
-                connection.execute(
-                    "UPDATE display_items SET category = 'store_event' WHERE content_type = 'event'"
-                )
-            connection.execute(
-                "CREATE INDEX IF NOT EXISTS display_items_category_active_idx ON display_items(category, enabled, active_from, active_until, priority)"
-            )
-            connection.execute(
-                "CREATE TABLE IF NOT EXISTS app_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)"
-            )
+                connection.execute("UPDATE display_items SET category='store_event' WHERE content_type='event'")
+            if "media_url" not in columns:
+                connection.execute("UPDATE display_items SET media_url=image_url")
+            connection.execute("CREATE UNIQUE INDEX IF NOT EXISTS display_items_legacy_insert_idx ON display_items(legacy_insert_id)")
+            connection.execute("CREATE INDEX IF NOT EXISTS display_items_category_active_idx ON display_items(category, enabled, active_from, active_until, priority)")
+            connection.execute("CREATE TABLE IF NOT EXISTS app_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)")
+            rows = connection.execute("SELECT id, media_url FROM display_items WHERE media_url<>'' AND media_width=0").fetchall()
+            for row in rows:
+                path = local_media_path(row["media_url"], self.media_root)
+                dimensions = read_dimensions(path) if path else None
+                if dimensions and all(value > 0 for value in dimensions):
+                    connection.execute("UPDATE display_items SET media_width=?, media_height=? WHERE id=?", (*dimensions, row["id"]))
+
+    def _metadata(self, item: dict[str, Any]) -> dict[str, Any]:
+        path = local_media_path(item["media_url"], self.media_root)
+        if path and path.is_file():
+            dimensions = read_dimensions(path)
+            # Local headers are authoritative; an unreadable file is fullscreen-only.
+            item["media_width"], item["media_height"] = dimensions or (0, 0)
+        return item
 
     def list(self) -> list[dict[str, Any]]:
         with self._connect() as connection:
-            rows = connection.execute(
-                "SELECT * FROM display_items ORDER BY enabled DESC, priority DESC, id ASC"
-            ).fetchall()
+            rows = connection.execute("SELECT * FROM display_items ORDER BY enabled DESC, priority DESC, id ASC").fetchall()
         return [self._public(row) for row in rows]
 
     def list_eligible(self, today: date | None = None) -> list[dict[str, Any]]:
         today_value = (today or date.today()).isoformat()
-        return [
-            item
-            for item in self.list()
-            if item["enabled"]
-            and (not item["active_from"] or today_value >= item["active_from"])
-            and (not item["active_until"] or today_value <= item["active_until"])
-        ]
+        return [item for item in self.list() if item["enabled"]
+                and (not item["active_from"] or today_value >= item["active_from"])
+                and (not item["active_until"] or today_value <= item["active_until"])]
 
     def get(self, item_id: int) -> dict[str, Any] | None:
         with self._connect() as connection:
-            row = connection.execute("SELECT * FROM display_items WHERE id = ?", (item_id,)).fetchone()
+            row = connection.execute("SELECT * FROM display_items WHERE id=?", (item_id,)).fetchone()
         return self._public(row) if row else None
 
+    @staticmethod
+    def _insert(connection, item: dict[str, Any], now: str) -> int:
+        names = ", ".join(DATABASE_FIELDS)
+        placeholders = ", ".join("?" for _ in DATABASE_FIELDS)
+        cursor = connection.execute(
+            f"INSERT INTO display_items ({names}, created_at, updated_at) VALUES ({placeholders}, ?, ?)",
+            (*[item[key] for key in DATABASE_FIELDS], now, now),
+        )
+        return int(cursor.lastrowid)
+
     def create(self, payload: dict[str, Any]) -> dict[str, Any]:
-        item = _validated_item(payload)
-        now = datetime.now(timezone.utc).isoformat(timespec="seconds")
+        item = self._metadata(_validated_item(payload))
+        now = datetime.now(timezone.utc).isoformat(timespec="microseconds")
         with self._connect() as connection:
-            cursor = connection.execute(
-                """
-                INSERT INTO display_items (
-                    name, category, content_type, eyebrow, title, details, callout, footer, image_url,
-                    active_from, active_until, enabled, priority, display_seconds,
-                    created_at, updated_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                """,
-                (*self._database_values(item), now, now),
-            )
-            item_id = int(cursor.lastrowid)
+            item_id = self._insert(connection, item, now)
         return self.get(item_id) or {}
 
     def update(self, item_id: int, payload: dict[str, Any]) -> dict[str, Any] | None:
         existing = self.get(item_id)
         if not existing:
             return None
-        item = _validated_item(payload, existing)
-        now = datetime.now(timezone.utc).isoformat(timespec="seconds")
+        item = self._metadata(_validated_item(payload, existing))
+        now = datetime.now(timezone.utc).isoformat(timespec="microseconds")
+        assignments = ", ".join(f"{key}=?" for key in DATABASE_FIELDS)
         with self._connect() as connection:
-            connection.execute(
-                """
-                UPDATE display_items SET
-                    name = ?, category = ?, content_type = ?, eyebrow = ?, title = ?, details = ?,
-                    callout = ?, footer = ?, image_url = ?, active_from = ?, active_until = ?,
-                    enabled = ?, priority = ?, display_seconds = ?, updated_at = ?
-                WHERE id = ?
-                """,
-                (*self._database_values(item), now, item_id),
-            )
+            connection.execute(f"UPDATE display_items SET {assignments}, updated_at=?, migration_note='' WHERE id=?",
+                               (*[item[key] for key in DATABASE_FIELDS], now, item_id))
         return self.get(item_id)
 
     def delete(self, item_id: int) -> bool:
         with self._connect() as connection:
-            cursor = connection.execute("DELETE FROM display_items WHERE id = ?", (item_id,))
-            return cursor.rowcount > 0
+            return connection.execute("DELETE FROM display_items WHERE id=?", (item_id,)).rowcount > 0
 
     def migrate_legacy_promotion(self, content: dict[str, Any]) -> dict[str, Any] | None:
         migration_key = "legacy_promotion_migrated_v1"
         with self._connect() as connection:
-            already_migrated = connection.execute(
-                "SELECT 1 FROM app_meta WHERE key = ?",
-                (migration_key,),
-            ).fetchone()
-            if already_migrated:
+            if connection.execute("SELECT 1 FROM app_meta WHERE key=?", (migration_key,)).fetchone():
                 return None
             has_items = connection.execute("SELECT 1 FROM display_items LIMIT 1").fetchone()
+            created_id = None
+            title = str(content.get("title") or "").strip()
+            if not has_items and title:
+                payload = {key: str(content.get(key) or "") for key in ("eyebrow", "title", "details", "callout", "footer", "image_url")}
+                payload.update(name=" ".join(title.split())[:120], content_type=content.get("kind") if content.get("kind") in CONTENT_TYPES else "bean")
+                item = self._metadata(_validated_item(payload))
+                created_id = self._insert(connection, item, datetime.now(timezone.utc).isoformat())
+            connection.execute("INSERT INTO app_meta(key,value) VALUES (?,?)", (migration_key, datetime.now(timezone.utc).isoformat()))
+        return self.get(created_id) if created_id else None
 
-        created = None
-        title = str(content.get("title") or "").strip()
-        if not has_items and title:
-            name = " ".join(title.split())[:120]
-            created = self.create(
-                {
-                    "name": name,
-                    "category": (
-                        "store_event" if content.get("kind") == "event" else "promotion"
-                    ),
-                    "content_type": content.get("kind") if content.get("kind") in CONTENT_TYPES else "bean",
-                    "eyebrow": str(content.get("eyebrow") or ""),
-                    "title": title,
-                    "details": str(content.get("details") or ""),
-                    "callout": str(content.get("callout") or ""),
-                    "footer": str(content.get("footer") or ""),
-                    "image_url": str(content.get("image_url") or ""),
-                }
-            )
+    def migrate_legacy_insert_media(self, default_seconds: float = 20) -> None:
+        """Transactional and idempotent. Conflicts remain distinct and visibly marked."""
+        key = "unified_insert_media_migrated_v1"
+        now = datetime.now(timezone.utc).isoformat(timespec="microseconds")
         with self._connect() as connection:
-            connection.execute(
-                "INSERT OR REPLACE INTO app_meta(key, value) VALUES (?, ?)",
-                (migration_key, datetime.now(timezone.utc).isoformat(timespec="seconds")),
-            )
-        return created
-
-    @staticmethod
-    def _database_values(item: dict[str, Any]) -> tuple[Any, ...]:
-        return (
-            item["name"],
-            item["category"],
-            item["content_type"],
-            item["eyebrow"],
-            item["title"],
-            item["details"],
-            item["callout"],
-            item["footer"],
-            item["image_url"],
-            item["active_from"],
-            item["active_until"],
-            1 if item["enabled"] else 0,
-            item["priority"],
-            item["display_seconds"],
-        )
+            if connection.execute("SELECT 1 FROM app_meta WHERE key=?", (key,)).fetchone():
+                return
+            exists = connection.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='insert_media'").fetchone()
+            if exists:
+                sources = connection.execute("SELECT * FROM insert_media ORDER BY id").fetchall()
+                existing = connection.execute("SELECT * FROM display_items WHERE legacy_insert_id IS NULL").fetchall()
+                by_id = {row["id"]: row for row in existing}
+                for source in sources:
+                    source = dict(source)
+                    seconds = max(3, min(3600, int(source["hold_seconds"] or default_seconds)))
+                    linked = by_id.get(source.get("source_item_id"))
+                    equivalent = linked and linked["media_url"] == source["media_url"] and linked["media_type"] == source["media_type"] and linked["display_seconds"] == seconds and bool(linked["enabled"]) == bool(source["enabled"]) and linked["active_from"] == source["active_from"] and linked["active_until"] == source["active_until"]
+                    if equivalent:
+                        continue
+                    candidates = [row for row in existing if row["name"] == source["name"] and row["media_url"] == source["media_url"]]
+                    category = linked["category"] if linked else candidates[0]["category"] if len(candidates) == 1 else "promotion"
+                    item = self._metadata(_validated_item({
+                        "name": source["name"] or "迁入素材", "category": category,
+                        "media_url": source["media_url"], "media_type": source["media_type"],
+                        "display_seconds": seconds, "enabled": bool(source["enabled"]),
+                        "active_from": source["active_from"], "active_until": source["active_until"],
+                    }))
+                    item_id = self._insert(connection, item, now)
+                    note = "由旧中段库迁入；保留原时长与启用状态，请核对分类及重复内容。"
+                    if linked:
+                        note = "与来源记录存在配置差异，已保留为独立内容；请核对后合并。"
+                    connection.execute("UPDATE display_items SET legacy_insert_id=?, migration_note=? WHERE id=?", (source["id"], note, item_id))
+            connection.execute("INSERT INTO app_meta(key,value) VALUES (?,?)", (key, now))
 
     @staticmethod
     def _public(row: sqlite3.Row) -> dict[str, Any]:
-        return {
-            "id": int(row["id"]),
-            "name": row["name"],
-            "category": row["category"],
-            "content_type": row["content_type"],
-            "eyebrow": row["eyebrow"],
-            "title": row["title"],
-            "details": row["details"],
-            "callout": row["callout"],
-            "footer": row["footer"],
-            "image_url": row["image_url"],
-            "active_from": row["active_from"],
-            "active_until": row["active_until"],
-            "enabled": bool(row["enabled"]),
-            "priority": int(row["priority"]),
-            "display_seconds": int(row["display_seconds"]),
-            "created_at": row["created_at"],
-            "updated_at": row["updated_at"],
-        }
+        item = dict(row)
+        item["enabled"] = bool(item["enabled"])
+        item["media_aspect"] = media_aspect(item)
+        item["midinsert_eligible"] = midinsert_eligible(item)
+        if not item["media_url"]:
+            item["midinsert_note"] = "纯文字内容仅用于曲末全屏展示"
+        elif item["media_aspect"] is None:
+            item["midinsert_note"] = "尺寸未确认，中段跳过；编辑保存以识别尺寸"
+        elif not item["midinsert_eligible"]:
+            item["midinsert_note"] = "16:9 横版素材：中段跳过，仅曲末展示"
+        else:
+            item["midinsert_note"] = "中段与曲末共用"
+        return item
