@@ -2,6 +2,7 @@ const scenes = [...document.querySelectorAll("[data-scene]")];
 const visualPanels = [...document.querySelectorAll("[data-visual-panel]")];
 const connections = [...document.querySelectorAll("[data-connection]")];
 const musicScene = document.querySelector('[data-scene="now_playing"]');
+const trackTitle = document.querySelector("[data-track-title]");
 const artistNotice = document.querySelector("[data-artist-notice]");
 const fullscreenScenes = [...document.querySelectorAll("[data-fullscreen-scene]")];
 const colorFill = window.CORDColorFill;
@@ -22,6 +23,8 @@ const VISUAL_SIZE_HEIGHTS = {
   large: 88,
   fill: 100,
 };
+const TRACK_TITLE_SIZES = [108, 96, 84, 72, 60, 48];
+const NOTICE_TITLE_SIZES = [64, 56, 48];
 let visualBackgroundSignature = "";
 let visualBackgroundRequest = 0;
 let fullscreenBackgroundRequest = 0;
@@ -62,6 +65,36 @@ function formatTime(value) {
   if (!Number.isFinite(value) || value < 0) return "—:—";
   const seconds = Math.floor(value);
   return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
+}
+
+function displayTrackTitle(title, artist) {
+  const credit = title.match(/^(.+?)(?:\s*([(\[（])\s*|\s+)(?:feat(?:uring)?|ft)\.?\s+(.+)$/i);
+  if (!credit) return title;
+
+  const [, mainTitle, opening, suffix] = credit;
+  const closing = { "(": ")", "[": "]", "（": "）" }[opening];
+  if (closing && !suffix.endsWith(closing)) return title;
+  const guests = closing ? suffix.slice(0, -1) : suffix;
+  if (/[()[\]（）]/.test(guests)) return title;
+
+  // Split explicit credit lists while preserving commas and ampersands inside artist names.
+  const normalize = (value) => value.normalize("NFKC").toLowerCase().trim().replace(/\s+/g, " ");
+  const listed = new Set(normalize(artist).split(/\s*(?:\/|、|;)\s*|\s+(?:feat(?:uring)?|ft)\.?\s+/));
+  const names = normalize(guests);
+  const allListed = names && (listed.has(names)
+    || names.split(/\s*[,/&+、;]\s*/).every((name) => name && listed.has(name)));
+  return allListed ? mainTitle.trimEnd() : title;
+}
+
+function fitTrackTitle() {
+  const sizes = musicScene.classList.contains("has-artist-notice") ? NOTICE_TITLE_SIZES : TRACK_TITLE_SIZES;
+  trackTitle.classList.remove("is-clamped");
+  for (const size of sizes) {
+    trackTitle.style.setProperty("--track-title-size", size);
+    const lineHeight = parseFloat(getComputedStyle(trackTitle).lineHeight);
+    if (trackTitle.getBoundingClientRect().height <= 2 * lineHeight + 1) return;
+  }
+  trackTitle.classList.add("is-clamped");
 }
 
 function setConnection(status) {
@@ -323,10 +356,10 @@ function syncVisibleVideos(state) {
 }
 
 function render(state) {
+  const previous = latestState;
   latestState = state;
   const track = state.track || {};
   const notice = state.content?.artist_notice || {};
-  setText("[data-track-title]", track.title, "No track information");
   setText("[data-track-artist]", track.artist);
   setText("[data-track-album]", track.album, "Unknown album");
   setText("[data-position]", formatTime(track.position));
@@ -336,15 +369,21 @@ function render(state) {
   setText("[data-revision]", `REV ${state.revision ?? "—"}`);
 
   setText("[data-notice-eyebrow]", notice.eyebrow, "ARTIST IN TOWN");
-  setText("[data-notice-date]", notice.date_label, "DATE TBA");
-  setText("[data-notice-time]", notice.time_label, "TBA");
-  setText("[data-notice-venue]", notice.venue, "VENUE TBA");
-  setText("[data-notice-city]", notice.city, "CITY TBA");
-  setText("[data-notice-footer]", notice.footer, "UPCOMING PERFORMANCE");
+  setText("[data-notice-date-time]", `${notice.date_label || "DATE TBA"} · ${notice.time_label || "TBA"}`);
+  setText("[data-notice-location]", `${notice.venue || "VENUE TBA"} · ${notice.city || "CITY TBA"}`);
+  const noticeFooter = artistNotice.querySelector("[data-notice-footer]");
+  const footer = notice.footer?.trim();
+  noticeFooter.hidden = !footer || ["UPCOMING PERFORMANCE", "UPCOMING PERFORMANCE · VERIFIED LISTING"].includes(footer);
+  noticeFooter.textContent = footer || "";
   const hasArtistNotice = Boolean(state.display?.artist_event_id);
   artistNotice.hidden = !hasArtistNotice;
   musicScene.classList.toggle("has-artist-notice", hasArtistNotice);
   musicScene.classList.toggle("is-right-bright", state.config?.right_bg_variant === "bright");
+  if (!previous || track.title !== previous.track?.title || track.artist !== previous.track?.artist
+      || hasArtistNotice !== Boolean(previous.display?.artist_event_id)) {
+    trackTitle.textContent = displayTrackTitle(track.title || "No track information", track.artist || "");
+    fitTrackTitle();
+  }
 
   const duration = Number(track.duration);
   const position = Number(track.position);
@@ -386,6 +425,7 @@ let resizeFrame = 0;
 window.addEventListener("resize", () => {
   window.cancelAnimationFrame(resizeFrame);
   resizeFrame = window.requestAnimationFrame(() => {
+    fitTrackTitle();
     if (latestState) renderFullscreenScenes(latestState);
   });
 });
