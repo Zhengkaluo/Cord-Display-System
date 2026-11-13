@@ -34,10 +34,14 @@ CORD 门店音乐展示屏的本机一体化系统。Python 标准库服务负�
 在仓库根目录双击 [start.bat](start.bat)，或在该目录的 PowerShell 执行：
 
 ```powershell
-py -3 run.py --source auto --open
+py -3 run.py --source auto --open --replace-running --keep-awake
 ```
 
-启动脚本先使用 `py -3`，失败时尝试 `python`。如果均找不到 Python，先安装 Python 并确认对应命令可用。
+启动脚本优先选择可用的 `py -3`，否则使用 `python`。如果均找不到 Python，先安装 Python 并确认对应命令可用。
+
+`start.bat` 启动前会检查本机 `8765` 端口。健康检查确认是已有的 CORD 服务时，脚本会停止它并等待退出，然后启动新实例。端口由其他服务占用或身份无法确认时，启动会报错退出。
+
+`start.bat` 会启用鼠标保活。服务运行时，Windows 每 5 分钟收到一组往返的微小鼠标移动，按 `Ctrl+C` 停止服务时结束。门店实测时，保持 Windows 登录在桌面，并将空闲熄屏时间设为超过 5 分钟。
 
 ### 2.3 macOS
 
@@ -70,6 +74,8 @@ python3 run.py --source auto --open
 | `--port` | `8765` | 页面和 API 共用端口 |
 | `--poll-interval` | `2` | 采集间隔，秒；运行时至少为 0.5 秒 |
 | `--open` | 不启用 | 自动打开显示端和配置台 |
+| `--replace-running` | 不启用 | Windows 上替换同一端口的旧 CORD 服务，`start.bat` 已启用 |
+| `--keep-awake` | 不启用 | Windows 鼠标保活，`start.bat` 已启用 |
 
 直接执行 `run.py` 而不传 `--source` 会使用 mock，不读取真实播放器。启动时选择采集器；后台/API 中保存 `source_mode` 不会热切换，必须更改启动参数并重启。
 

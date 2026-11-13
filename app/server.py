@@ -9,6 +9,7 @@ import re
 import sys
 import threading
 import webbrowser
+from contextlib import nullcontext
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -21,6 +22,7 @@ from .source_runner import SourceRunner
 from .sources import build_source
 from .sources.factory import SOURCE_MODES
 from .state_store import StateStore, StateValidationError
+from .windows_startup import mouse_keep_awake, stop_previous_server
 
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
@@ -516,7 +518,18 @@ def main() -> None:
     parser.add_argument("--source", choices=sorted(SOURCE_MODES), default="mock")
     parser.add_argument("--poll-interval", default=2.0, type=float)
     parser.add_argument("--open", action="store_true", help="open display and admin pages")
+    parser.add_argument("--keep-awake", action="store_true", help="move the mouse every five minutes on Windows")
+    parser.add_argument(
+        "--replace-running", action="store_true", help="stop the previous CORD service on the same local port on Windows",
+    )
     args = parser.parse_args()
+    if (args.keep_awake or args.replace_running) and sys.platform != "win32":
+        parser.error("--keep-awake and --replace-running are only available on Windows")
+    if args.replace_running:
+        try:
+            stop_previous_server(args.port)
+        except (OSError, RuntimeError) as exc:
+            parser.exit(1, f"Could not restart CORD: {exc}\n")
 
     server = create_server(args.host, args.port)
     source = build_source(args.source)
@@ -538,7 +551,8 @@ def main() -> None:
         threading.Timer(0.8, lambda: webbrowser.open(admin_url)).start()
 
     try:
-        server.serve_forever(poll_interval=0.25)
+        with mouse_keep_awake() if args.keep_awake else nullcontext():
+            server.serve_forever(poll_interval=0.25)
     except KeyboardInterrupt:
         print("\nStopping...")
     finally:
