@@ -656,7 +656,7 @@ function renderDisplayItems() {
       note.textContent = record.migration_note;
       contentCell.append(note);
     }
-    const rangeCell = cell(`${record.display_seconds} 秒（两处共用）`);
+    const rangeCell = cell(`${record.display_seconds} 秒`);
     const range = document.createElement("small");
     range.textContent = `${record.active_from || "不限"} → ${record.active_until || "不限"}`;
     rangeCell.append(range);
@@ -671,6 +671,10 @@ function renderDisplayItems() {
       if (action === "preview-mid" && !record.midinsert_eligible) {
         button.disabled = true;
         button.title = record.midinsert_note;
+      }
+      if (action === "preview" && record.insert_placement === "midinsert") {
+        button.disabled = true;
+        button.title = "仅左侧中段";
       }
       actionsCell.append(button);
     });
@@ -718,7 +722,7 @@ function sourceDimensions(url, mediaType) {
       const width = video ? media.videoWidth : media.naturalWidth;
       const height = video ? media.videoHeight : media.naturalHeight;
       if (video) { media.pause(); media.removeAttribute("src"); media.load(); }
-      if (error || !width || !height) reject(new Error("尺寸无法识别，已保守设为仅曲末展示。"));
+      if (error || !width || !height) reject(new Error("尺寸无法识别。"));
       else resolve({ width, height });
     };
     const timer = setTimeout(() => finish(true), 10000);
@@ -780,7 +784,7 @@ displayItemForm.addEventListener("submit", async (event) => {
     updateContentTabs();
     await loadDisplayItems();
     resetDisplayItemForm();
-    displayItemMessage.textContent = `${itemId ? "内容已更新" : "内容已新增"}，中段／曲末共用。${dimensionWarning || saved.midinsert_note || ""}`;
+    displayItemMessage.textContent = `${itemId ? "内容已更新" : "内容已新增"}。${dimensionWarning}${saved.midinsert_note || ""}`;
   } catch (error) { displayItemMessage.textContent = error.message; }
   finally { button.disabled = false; }
 });

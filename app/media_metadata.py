@@ -177,4 +177,9 @@ def media_aspect(item: dict[str, Any]) -> float | None:
 
 def midinsert_eligible(item: dict[str, Any]) -> bool:
     aspect = media_aspect(item)
-    return bool(item.get("media_url")) and aspect is not None and abs(aspect - 16 / 9) / (16 / 9) > 0.03
+    return (
+        item.get("insert_placement") != "fullscreen"
+        and bool(item.get("media_url"))
+        and aspect is not None
+        and abs(aspect - 16 / 9) / (16 / 9) > 0.03
+    )

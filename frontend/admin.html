@@ -304,7 +304,7 @@
           </div>
           <button type="button" id="new-display-item">新增内容</button>
         </div>
-        <p class="event-match-status">图片与视频只维护一份，中段与曲末共用素材、启用状态、有效期和展示时长。16:9 素材仅用于曲末全屏；没有合适素材时中段静默跳过。</p>
+        <p class="event-match-status">每条素材可选投放位置。选「曲末与中段」时，两处共用启用状态、有效期和展示时长。</p>
         <div class="content-tabs" role="group" aria-label="内容分类">
           <button type="button" data-content-category="store_event" aria-pressed="true" class="is-active">活动</button>
           <button type="button" data-content-category="promotion" aria-pressed="false">推荐</button>
@@ -350,11 +350,18 @@
               </select>
             </label>
           </div>
+          <label>投放位置
+            <select name="insert_placement">
+              <option value="both">曲末全屏与左侧中段</option>
+              <option value="fullscreen">仅曲末全屏</option>
+              <option value="midinsert">仅左侧中段</option>
+            </select>
+          </label>
           <div class="split-fields">
             <label>素材地址（可选）<input name="media_url" maxlength="4096" placeholder="上传后自动填写，也可使用 https://…"></label>
             <label>从本机选择素材<input name="media_file" type="file" accept="image/png,image/jpeg,image/webp,image/gif,image/svg+xml,video/mp4,video/webm,video/quicktime,video/x-m4v"></label>
           </div>
-          <p class="field-note">素材比例自动识别，无需填写。16:9 横版（含约3%容差）中段跳过；其他已识别素材中段完整显示。视频在两处静音循环，到展示时长后结束。没有素材时，下方文字只用于曲末品牌备用画面。</p>
+          <p class="field-note">左侧中段需要尺寸已确认的非 16:9 图片或视频（16:9 含约 3% 容差）。视频静音循环至展示结束。纯文字用于曲末品牌备用画面。</p>
           <div class="display-item-image-preview" id="display-item-image-preview" aria-label="内容图片预览">
             <span>未选择图片，使用抽象图案母版</span>
             <img alt="内容图片预览">
@@ -368,7 +375,7 @@
           <div class="triple-fields">
             <label>开始生效日期<input name="active_from" type="date"></label>
             <label>停止生效日期<input name="active_until" type="date"></label>
-            <label>共用展示时长（秒）<input name="display_seconds" type="number" min="3" max="3600" step="1" value="20"><small class="field-help">中段／曲末共用，新增默认20秒。</small></label>
+            <label>展示时长（秒）<input name="display_seconds" type="number" min="3" max="3600" step="1" value="20"><small class="field-help">新增默认 20 秒。</small></label>
           </div>
           <details><summary>高级设置</summary>
             <label>曲末随机权重<input name="priority" type="number" min="-100" max="100" step="1" value="0"><small class="field-help">越高越容易在曲末选中；不影响中段轮换。</small></label>

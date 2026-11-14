@@ -314,7 +314,7 @@ admin 交互：
 | `ambient_media_url` | 常驻宣传素材地址 | 字符串，默认空 |
 | `ambient_media_type` | 常驻宣传素材类型 | `image` / `video` |
 
-统一内容数据保存在 SQLite `display_items`，字段包括 `name`、`category`、`media_url`、`media_type`、`media_width`、`media_height`、`active_from`、`active_until`、`enabled`、`display_seconds`；全局只配置触发和限流规则。旧 `image_url` 为图片API兼容字段，旧中段表仅保留作迁移回退，不再参与运行。
+统一内容数据保存在 SQLite `display_items`，字段包括 `name`、`category`、`media_url`、`media_type`、`media_width`、`media_height`、`active_from`、`active_until`、`enabled`、`display_seconds`、`insert_placement`；全局只配置触发和限流规则。旧 `image_url` 为图片API兼容字段，旧中段表仅保留作迁移回退，不再参与运行。
 
 ---
 
@@ -434,7 +434,7 @@ analogous 相近色（默认）              contrast 对比色（开关切换�
 ## 10. 统一配置实施与迁移（2026-11-02）
 
 - 删除后台独立中段素材入口和镜像同步，统一使用 `/api/display-items`；旧 `/api/insert-media` 返回410。
-- 全屏预览使用 `/{id}/preview`，中段预览使用 `/{id}/preview-mid`；16:9或未知尺寸中段预览返回422。
+- 每条内容可选「曲末全屏与左侧中段」「仅曲末全屏」或「仅左侧中段」；旧记录沿用两处。全屏预览使用 `/{id}/preview`，中段预览使用 `/{id}/preview-mid`。投放位置不匹配，或尝试中段预览 16:9、纯文字、未知尺寸素材时返回 422。
 - 曲末全屏真正开始时结束已有中段；取消/替换计时器会使旧回调失效，避免回切新画面。
 - 首次升级在写入统一字段前备份 SQLite 为 `cord-screen.db.pre-unified-v1.bak`。
 - 迁移保留现有全屏内容、旧中段有效期/启用状态/时长；有明确来源且配置一致的镜像不重复生成，配置冲突与无可靠来源的记录保留并显示人工核对提示。

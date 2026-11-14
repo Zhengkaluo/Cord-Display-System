@@ -608,6 +608,8 @@ class StateStore:
             return self._commit_locked()
 
     def preview_display_item(self, item: dict[str, Any]) -> dict[str, Any]:
+        if item.get("insert_placement") == "midinsert":
+            raise StateValidationError("该素材仅用于左侧中段，请使用中段预览。")
         with self._lock:
             self._cancel_insert_timer_locked()
             self._cancel_midinsert_timer_locked()
@@ -637,7 +639,7 @@ class StateStore:
 
     def preview_midinsert(self, item: dict[str, Any]) -> dict[str, Any]:
         if not midinsert_eligible(item):
-            raise StateValidationError("该素材为16:9或尺寸未确认，中段跳过；请使用全屏预览。")
+            raise StateValidationError(item.get("midinsert_note") or "中段预览需要已确认尺寸的非 16:9 图片或视频。")
         with self._lock:
             self._cancel_insert_timer_locked()
             self._cancel_midinsert_timer_locked()
@@ -796,7 +798,7 @@ class StateStore:
         ):
             return False
 
-        items = self._display_item_provider()
+        items = [item for item in self._display_item_provider() if item.get("insert_placement") != "midinsert"]
         if not items:
             return False
         candidates = [

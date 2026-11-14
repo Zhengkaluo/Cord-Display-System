@@ -67,6 +67,24 @@ class UnifiedContentTestCase(unittest.TestCase):
         portrait = self.library.create(poster(name="portrait"))
         self.assertEqual(play(self.state, "A", 160)["display"]["midinsert_media_id"], portrait["id"])
 
+    def test_single_position_applies_to_previews_and_automatic_inserts(self):
+        fullscreen = self.library.create(poster(name="Fullscreen", insert_placement="fullscreen"))
+        midinsert = self.library.create(poster(name="Left", insert_placement="midinsert"))
+        with self.assertRaises(StateValidationError):
+            self.state.preview_midinsert(fullscreen)
+        with self.assertRaises(StateValidationError):
+            self.state.preview_display_item(midinsert)
+        self.assertEqual(play(self.state, "A", 160)["display"]["midinsert_media_id"], midinsert["id"])
+        play(self.state, "A", 299)
+        self.assertEqual(play(self.state, "B", 0)["display"]["display_item_id"], fullscreen["id"])
+        self.state.finish_scheduled_insert()
+        self.library.update(fullscreen["id"], {"enabled": False})
+        play(self.state, "B", 299)
+        self.assertEqual(play(self.state, "C", 0)["display"]["mode"], "now_playing")
+        self.assertEqual(self.library.update(midinsert["id"], {"name": "Welcome"})["insert_placement"], "midinsert")
+        with self.assertRaises(DisplayItemValidationError):
+            self.library.update(midinsert["id"], {"insert_placement": "unsupported"})
+
     def test_local_header_overrides_bad_manual_dimensions(self):
         path = self.root / "horizontal.png"
         path.write_bytes(b"\x89PNG\r\n\x1a\n" + struct.pack(">I4sII", 13, b"IHDR", 1920, 1080))
@@ -211,12 +229,28 @@ class UnifiedContentTestCase(unittest.TestCase):
             connection.execute("INSERT INTO display_items (id,name,content_type,title,display_seconds) VALUES (7,'OLD','bean','TITLE',12)")
         upgraded = DisplayItemStore(path)
         self.assertEqual(upgraded.get(7)["display_seconds"], 12)
+        self.assertEqual(upgraded.get(7)["insert_placement"], "both")
         backup = path.with_name(path.name + ".pre-unified-v1.bak")
         self.assertTrue(backup.exists())
         with closing(sqlite3.connect(backup)) as connection:
             columns = {row[1] for row in connection.execute("PRAGMA table_info(display_items)")}
             self.assertNotIn("media_url", columns)
             self.assertEqual(connection.execute("SELECT name FROM display_items WHERE id=7").fetchone()[0], "OLD")
+
+    def test_existing_unified_library_is_backed_up_and_migrated_once(self):
+        record = self.library.create(poster())
+        path = self.library.database_path
+        with closing(sqlite3.connect(path)) as connection, connection:
+            connection.execute("ALTER TABLE display_items DROP COLUMN insert_placement")
+        upgraded = DisplayItemStore(path)
+        self.assertEqual(upgraded.get(record["id"])["insert_placement"], "both")
+        backup = path.with_name(path.name + ".pre-insert-placement.bak")
+        with closing(sqlite3.connect(backup)) as connection:
+            columns = {row[1] for row in connection.execute("PRAGMA table_info(display_items)")}
+            self.assertNotIn("insert_placement", columns)
+            self.assertEqual(connection.execute("SELECT id FROM display_items").fetchone()[0], record["id"])
+        upgraded.update(record["id"], {"insert_placement": "midinsert"})
+        self.assertEqual(DisplayItemStore(path).get(record["id"])["insert_placement"], "midinsert")
 
 
 if __name__ == "__main__":

@@ -12,15 +12,16 @@ from .media_metadata import local_media_path, read_dimensions, media_aspect, mid
 ITEM_FIELDS = {
     "name", "category", "content_type", "eyebrow", "title", "details", "callout", "footer",
     "media_url", "media_type", "media_width", "media_height", "image_url",
-    "active_from", "active_until", "enabled", "priority", "display_seconds",
+    "active_from", "active_until", "enabled", "priority", "display_seconds", "insert_placement",
 }
 TEXT_FIELDS = ITEM_FIELDS - {"enabled", "priority", "display_seconds", "media_width", "media_height"}
 CONTENT_TYPES = {"bean", "event"}
 CATEGORIES = {"promotion", "store_event"}
+INSERT_PLACEMENTS = {"both", "fullscreen", "midinsert"}
 DATABASE_FIELDS = (
     "name", "category", "content_type", "eyebrow", "title", "details", "callout", "footer",
     "image_url", "media_url", "media_type", "media_width", "media_height",
-    "active_from", "active_until", "enabled", "priority", "display_seconds",
+    "active_from", "active_until", "enabled", "priority", "display_seconds", "insert_placement",
 )
 
 
@@ -52,6 +53,7 @@ def _validated_item(payload: dict[str, Any], existing: dict[str, Any] | None = N
         "footer": "ASK THE BARISTA · WHILE AVAILABLE", "image_url": "", "media_url": "",
         "media_type": "image", "media_width": 0, "media_height": 0,
         "active_from": "", "active_until": "", "enabled": True, "priority": 0, "display_seconds": 20,
+        "insert_placement": "both",
     }
     if existing:
         item.update({key: existing[key] for key in ITEM_FIELDS if key in existing})
@@ -74,6 +76,8 @@ def _validated_item(payload: dict[str, Any], existing: dict[str, Any] | None = N
         item["content_type"] = "event" if item["category"] == "store_event" else "bean"
     if item["content_type"] not in CONTENT_TYPES or item["category"] not in CATEGORIES:
         raise DisplayItemValidationError("invalid content type or category")
+    if item["insert_placement"] not in INSERT_PLACEMENTS:
+        raise DisplayItemValidationError("投放位置必须是曲末与中段、仅曲末全屏或仅左侧中段。")
     if item["media_type"] not in {"image", "video"}:
         raise DisplayItemValidationError("media_type must be image or video")
     if item["media_url"] and not item["media_url"].startswith(("/media/", "http://", "https://")):
@@ -130,13 +134,18 @@ class DisplayItemStore:
 
     def _initialize(self) -> None:
         with self._connect() as connection:
-            exists = connection.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='display_items'").fetchone()
+            connection.execute("BEGIN IMMEDIATE")
             old_columns = {row["name"] for row in connection.execute("PRAGMA table_info(display_items)")}
-            if exists and "media_url" not in old_columns:
-                backup = self.database_path.with_name(self.database_path.name + ".pre-unified-v1.bak")
+            if old_columns and "insert_placement" not in old_columns:
+                suffix = ".pre-unified-v1.bak" if "media_url" not in old_columns else ".pre-insert-placement.bak"
+                backup = self.database_path.with_name(self.database_path.name + suffix)
                 if not backup.exists():
-                    with closing(sqlite3.connect(backup)) as target:
-                        connection.backup(target)
+                    temporary = backup.with_suffix(".bak.tmp")
+                    # A separate reader can copy the original snapshot while the write lock
+                    # keeps another process from changing it before the migration.
+                    with closing(sqlite3.connect(self.database_path)) as source, closing(sqlite3.connect(temporary)) as target:
+                        source.backup(target)
+                    temporary.replace(backup)
             connection.execute(
                 """CREATE TABLE IF NOT EXISTS display_items (
                     id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL,
@@ -155,6 +164,7 @@ class DisplayItemStore:
                 "media_url": "TEXT NOT NULL DEFAULT ''", "media_type": "TEXT NOT NULL DEFAULT 'image'",
                 "media_width": "INTEGER NOT NULL DEFAULT 0", "media_height": "INTEGER NOT NULL DEFAULT 0",
                 "legacy_insert_id": "INTEGER", "migration_note": "TEXT NOT NULL DEFAULT ''",
+                "insert_placement": "TEXT NOT NULL DEFAULT 'both'",
             }
             for name, declaration in additions.items():
                 if name not in columns:
@@ -286,7 +296,13 @@ class DisplayItemStore:
         item["enabled"] = bool(item["enabled"])
         item["media_aspect"] = media_aspect(item)
         item["midinsert_eligible"] = midinsert_eligible(item)
-        if not item["media_url"]:
+        if item["insert_placement"] == "fullscreen":
+            item["midinsert_note"] = "仅曲末全屏"
+        elif item["insert_placement"] == "midinsert":
+            item["midinsert_note"] = "仅左侧中段"
+            if not item["midinsert_eligible"]:
+                item["midinsert_note"] += " · 待换用尺寸已确认的非 16:9 图片或视频"
+        elif not item["media_url"]:
             item["midinsert_note"] = "纯文字内容仅用于曲末全屏展示"
         elif item["media_aspect"] is None:
             item["midinsert_note"] = "尺寸未确认，中段跳过；编辑保存以识别尺寸"
