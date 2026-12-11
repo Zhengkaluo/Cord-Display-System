@@ -6,6 +6,7 @@
     <title>CORD Screen Admin</title>
     <link rel="stylesheet" href="/assets/shared.css">
     <link rel="stylesheet" href="/assets/admin.css">
+    <link rel="stylesheet" href="/assets/snowman.css">
   </head>
   <body class="admin-body">
     <header class="admin-header">
@@ -208,6 +209,65 @@
         </div>
       </section>
 
+      <section class="card christmas-logo-card" aria-labelledby="christmas-logo-title">
+        <div class="section-heading"><h2 id="christmas-logo-title">圣诞 Logo</h2></div>
+        <label class="enabled-field">
+          <input type="checkbox" id="christmas-logo-enabled" role="switch" aria-describedby="christmas-logo-help" disabled>
+          常态播放页使用圣诞 Logo
+        </label>
+        <p class="field-note" id="christmas-logo-help">墨黑底显示浅卡其礼结版，暖米卡其底显示砖红圣诞帽版。</p>
+        <p class="form-message" id="christmas-logo-message" role="status"></p>
+      </section>
+
+      <section class="card snowman-card" data-snowman-editor aria-labelledby="snowman-title">
+        <div class="section-heading"><h2 id="snowman-title">围巾雪人</h2></div>
+        <div class="visual-editor-layout">
+          <form>
+            <fieldset class="snowman-fields" disabled>
+              <label class="enabled-field"><input type="checkbox" name="enabled" role="switch"> 启用围巾雪人</label>
+              <div class="split-fields">
+                <label>出场位置
+                  <select name="position">
+                    <option value="divider">封面下缘 · 靠分栏</option>
+                    <option value="center">封面下缘 · 左栏居中</option>
+                  </select>
+                </label>
+                <label>角色大小（1080p）
+                  <select name="size">
+                    <option value="small">小 · 约 170 px</option>
+                    <option value="standard" selected>标准 · 约 215 px</option>
+                    <option value="large">大 · 约 250 px</option>
+                  </select>
+                </label>
+              </div>
+              <label>出场间隔
+                <select name="interval">
+                  <option value="45">45 秒</option>
+                  <option value="75" selected>75 秒</option>
+                  <option value="120">120 秒</option>
+                </select>
+              </label>
+              <p class="field-note">试播在配置卡内演示。保存后应用到常态播放页。</p>
+              <div class="form-actions">
+                <button type="button" data-snowman-demo>试播挥手</button>
+                <button class="primary-button" type="submit">保存雪人设置</button>
+              </div>
+            </fieldset>
+            <p class="form-message" role="status"></p>
+          </form>
+          <div class="snowman-sample" aria-label="围巾雪人试播画面">
+            <div class="snowman-stage" data-snowman-stage>
+              <img data-snowman-cover alt="" hidden>
+              <canvas class="snowman-actor" width="480" height="480" aria-hidden="true" hidden></canvas>
+            </div>
+            <div class="snowman-sample-copy">
+              <span class="snowman-sample-logo" role="img" aria-label="CORD"></span>
+              <div><p data-snowman-track>正在播放</p><span data-snowman-artist></span></div>
+            </div>
+          </div>
+        </div>
+      </section>
+
       <section class="card ambient-card">
         <div class="section-heading">
           <div>
@@ -398,6 +458,7 @@
         <pre id="state-json">正在读取…</pre>
       </section>
     </main>
+    <script src="/assets/snowman.js" defer></script>
     <script src="/assets/admin.js" defer></script>
   </body>
 </html>

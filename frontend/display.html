@@ -6,20 +6,28 @@
     <title>CORD Display</title>
     <link rel="stylesheet" href="/assets/shared.css">
     <link rel="stylesheet" href="/assets/display.css">
+    <link rel="stylesheet" href="/assets/snowman.css">
   </head>
   <body class="display-body">
     <main class="display-stage" aria-live="polite">
       <section class="scene music-scene is-active" data-scene="now_playing" aria-label="正在播放">
-        <div class="music-visual" data-visual-panel>
+        <div class="music-visual snowman-stage" data-visual-panel data-snowman-stage>
           <div class="visual-art" data-visual-art>
             <img data-visual-image alt="当前播放视觉">
             <span>CORD</span>
           </div>
           <video data-visual-video muted loop playsinline></video>
+          <canvas class="snowman-actor" width="480" height="480" aria-hidden="true" hidden></canvas>
         </div>
         <div class="music-copy">
           <div class="scene-topline">
-            <p class="eyebrow">NOW PLAYING · CORD SOUND</p>
+            <div class="music-brand">
+              <span class="music-logo" role="img" aria-label="CORD">
+                <img data-christmas-logo="dark" src="/assets/cord-logo-christmas-bow.png" alt="" hidden>
+                <img data-christmas-logo="bright" src="/assets/cord-logo-christmas-hat.png" alt="" hidden>
+              </span>
+              <p class="eyebrow">NOW PLAYING · CORD SOUND</p>
+            </div>
             <span class="connection-pill" data-connection>CONNECTING</span>
           </div>
           <div class="track-copy">
@@ -90,6 +98,7 @@
     </main>
     <script src="/assets/color-fill.js" defer></script>
     <script src="/assets/fullscreen-fit.js" defer></script>
+    <script src="/assets/snowman.js" defer></script>
     <script src="/assets/display.js" defer></script>
   </body>
 </html>

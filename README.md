@@ -204,11 +204,28 @@ macOS QQ音乐 11.8.1 的历史实测包含曲名、音乐人、专辑、时长�
 
 `ambient_media_url` 默认空，`ambient_media_type` 默认 `image`，可为 `image` 或 `video`。没有素材地址不能进入宣传模式。固定 contain 完整显示并自动补边，视频静音循环，无自动结束时长；手动退出后恢复自动。
 
+### 4.6 围巾雪人
+
+在配置台的「围巾雪人」卡片中勾选启用后，可在卡片内点击「试播挥手」。点击「保存雪人设置」后应用到常态播放页。
+
+| 设置 | 默认值 | 可选值 |
+|---|---|---|
+| 启用 `enabled` | 关闭 | 开启或关闭 |
+| 出场位置 `position` | `divider` | 封面下缘靠分栏 `divider`、左栏居中 `center` |
+| 角色大小 `size` | `standard` | 小 `small`、标准 `standard`、大 `large`，1080p 下约 170、215、250 px 高 |
+| 出场间隔 `interval` | 75 秒 | 45、75、120 秒 |
+
+每轮从出场到退场约 3 秒。显示页在常态画面内独立计时，换歌时继续计时。中段或全屏插播、门店宣传、页面在后台及系统启用「减少动态效果」时收起雪人，回到可展示状态后重新计时。
+
+### 4.7 圣诞 Logo
+
+配置台「圣诞 Logo」默认关闭，切换时自动保存。开启后，常态播放页右侧页眉在墨黑底显示浅卡其礼结版，在暖米卡其底显示砖红圣诞帽版。中段插播期间右侧显示常规 Logo。两张 PNG 随前端分发，开关可与围巾雪人独立使用。
+
 ## 5. 保存、备份、升级与迁移
 
 | 位置 | 内容 | 注意 |
 |---|---|---|
-| [runtime-config.json](data/runtime-config.json) | 全局 `config` 和兼容/备用 `content` | 首次保存时生成；保存使用临时文件后原子替换 |
+| [runtime-config.json](data/runtime-config.json) | 全局 `config`、兼容/备用 `content`、围巾雪人 `snowman`、圣诞 Logo `christmas_logo_enabled` | 首次保存时生成；保存使用临时文件后原子替换 |
 | [cord-screen.db](data/cord-screen.db) | 活动/推荐、演出、迁移标记 | SQLite，演出存储启用 WAL 模式 |
 | [media/](media/) | 本机上传及仓库素材 | 记录用服务路径引用，不能只搬数据库 |
 | `.tools/` | macOS 辅助工具 | 项目本地安装，不跨系统复用二进制 |
@@ -263,6 +280,8 @@ macOS QQ音乐 11.8.1 的历史实测包含曲名、音乐人、专辑、时长�
 |---|---|---|
 | GET | `/health`、`/api/state`、`/api/events` | 健康、完整状态、SSE |
 | POST | `/api/config` | JSON 对象局部更新全局配置并保存 |
+| POST | `/api/snowman` | JSON 对象局部更新围巾雪人设置并保存。返回完整状态，当前选项见 `config.snowman` |
+| POST | `/api/christmas-logo` | 接收布尔开关 `{"enabled":true}` 或 `{"enabled":false}`，保存后返回完整状态。当前开关见 `config.christmas_logo_enabled` |
 | POST | `/api/display` | 手动场景或恢复自动：`{"control_mode":"auto"}` |
 | POST | `/api/mock/track` | 更新模拟曲目状态，不控制播放器 |
 | GET / POST | `/api/display-items` | 列表 / 新建统一内容 |

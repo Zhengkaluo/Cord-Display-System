@@ -20,6 +20,9 @@ const displayItemForm = document.querySelector("#display-item-form");
 const displayItemMessage = document.querySelector("#display-item-message");
 const displayItemTableBody = document.querySelector("#display-item-table-body");
 const displayItemImagePreview = document.querySelector("#display-item-image-preview");
+const christmasLogoEnabled = document.querySelector("#christmas-logo-enabled");
+const christmasLogoMessage = document.querySelector("#christmas-logo-message");
+const snowmanEditor = window.CORDSnowman?.createEditor(document.querySelector("[data-snowman-editor]"), postJSON);
 
 const playlist = [
   { title: "Subterranean Homesick Alien", artist: "Radiohead", album: "OK Computer", duration: 267 },
@@ -37,6 +40,8 @@ const VISUAL_ASPECT_RATIOS = {
 };
 
 let latestState = null;
+let christmasLogoState = null;
+let christmasLogoSaving = false;
 let playlistIndex = 0;
 let formInitialized = false;
 let visualFormInitialized = false;
@@ -229,7 +234,41 @@ function render(state) {
     ambientFormInitialized = true;
   }
   renderVisualPreview(visualMode, visualUrl, track);
+  syncChristmasLogo(state);
+  snowmanEditor?.sync(state);
 }
+
+function syncChristmasLogo(state) {
+  const startedAt = state.system?.started_at;
+  if (!christmasLogoState || startedAt !== christmasLogoState.startedAt || state.revision >= christmasLogoState.revision) {
+    christmasLogoState = {
+      startedAt,
+      revision: state.revision,
+      enabled: state.config?.christmas_logo_enabled === true,
+    };
+  }
+  if (!christmasLogoSaving) {
+    christmasLogoEnabled.checked = christmasLogoState.enabled;
+    christmasLogoEnabled.disabled = false;
+  }
+}
+
+christmasLogoEnabled.addEventListener("change", async () => {
+  const enabled = christmasLogoEnabled.checked;
+  christmasLogoSaving = true;
+  christmasLogoEnabled.disabled = true;
+  christmasLogoMessage.textContent = "正在保存…";
+  try {
+    syncChristmasLogo(await postJSON("/api/christmas-logo", { enabled }));
+    christmasLogoMessage.textContent = enabled ? "圣诞 Logo 已开启。" : "已切回常规 Logo。";
+  } catch (error) {
+    christmasLogoMessage.textContent = `保存失败：${error.message}`;
+  } finally {
+    christmasLogoSaving = false;
+    christmasLogoEnabled.checked = christmasLogoState.enabled;
+    christmasLogoEnabled.disabled = false;
+  }
+});
 
 async function postJSON(url, payload) {
   const response = await fetch(url, {

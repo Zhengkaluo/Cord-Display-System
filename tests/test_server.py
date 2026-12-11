@@ -117,6 +117,9 @@ class ServerTestCase(unittest.TestCase):
         self.assertEqual(state["config"]["insert_hold_seconds"], 20)
         self.assertEqual(state["config"]["ambient_media_url"], "")
         self.assertEqual(state["config"]["ambient_media_type"], "image")
+        self.assertEqual(state["config"]["snowman"], {
+            "enabled": False, "position": "divider", "size": "standard", "interval": 75,
+        })
 
     def test_track_update_changes_revision(self) -> None:
         before = self.get_json("/api/state")
@@ -187,6 +190,9 @@ class ServerTestCase(unittest.TestCase):
             {"insert_hold_seconds": 0},
             {"ambient_media_url": "file:///tmp/ambient.mp4"},
             {"ambient_media_type": "audio"},
+            {"christmas_fall_enabled": True},
+            {"christmas_logo_enabled": True},
+            {"snowman": {"enabled": True}},
         )
         for patch in invalid_patches:
             with self.subTest(patch=patch):
@@ -199,6 +205,39 @@ class ServerTestCase(unittest.TestCase):
                 with self.assertRaises(HTTPError) as raised:
                     urlopen(request, timeout=2)
                 self.assertEqual(raised.exception.code, 422)
+
+    def test_christmas_logo_endpoint_saves_a_boolean_switch(self) -> None:
+        before = self.get_json("/api/state")
+        self.assertFalse(before["config"]["christmas_logo_enabled"])
+        for patch in ({}, {"enabled": 1}, {"enabled": True, "right_bg_variant": "bright"}):
+            with self.subTest(patch=patch), self.assertRaises(HTTPError) as raised:
+                self.post_json("/api/christmas-logo", patch)
+            self.assertEqual(raised.exception.code, 422)
+            raised.exception.close()
+
+        try:
+            enabled = self.post_json("/api/christmas-logo", {"enabled": True})
+            self.assertEqual(enabled["config"], {**before["config"], "christmas_logo_enabled": True})
+            self.assertEqual(enabled["display"], before["display"])
+            persisted = json.loads(self.config_path.read_text(encoding="utf-8"))
+            self.assertTrue(persisted["christmas_logo_enabled"])
+        finally:
+            self.post_json("/api/christmas-logo", {"enabled": False})
+        self.assertFalse(self.get_json("/api/state")["config"]["christmas_logo_enabled"])
+
+    def test_snowman_endpoint_validates_and_updates_settings(self) -> None:
+        before = self.get_json("/api/state")
+        for patch in ({"enabled": 1}, {"position": []}, {"size": "giant"}, {"interval": 30}, {"unexpected": True}):
+            with self.subTest(patch=patch), self.assertRaises(HTTPError) as raised:
+                self.post_json("/api/snowman", patch)
+            self.assertEqual(raised.exception.code, 422)
+
+        try:
+            changed = self.post_json("/api/snowman", {"size": "large", "interval": 45})
+            self.assertEqual(changed["config"]["snowman"], {**before["config"]["snowman"], "size": "large", "interval": 45})
+            self.assertEqual(changed["display"], before["display"])
+        finally:
+            self.post_json("/api/snowman", before["config"]["snowman"])
 
     def test_r5_configuration_reloads_from_disk(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:

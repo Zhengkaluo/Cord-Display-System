@@ -2,11 +2,14 @@ const scenes = [...document.querySelectorAll("[data-scene]")];
 const visualPanels = [...document.querySelectorAll("[data-visual-panel]")];
 const connections = [...document.querySelectorAll("[data-connection]")];
 const musicScene = document.querySelector('[data-scene="now_playing"]');
+const musicLogo = musicScene.querySelector(".music-logo");
+const christmasLogos = [...musicLogo.querySelectorAll("[data-christmas-logo]")];
 const trackTitle = document.querySelector("[data-track-title]");
 const artistNotice = document.querySelector("[data-artist-notice]");
 const fullscreenScenes = [...document.querySelectorAll("[data-fullscreen-scene]")];
 const colorFill = window.CORDColorFill;
 const fullscreenFit = window.CORDFullscreenFit;
+const snowmanDisplay = window.CORDSnowman?.createDisplay(musicScene.querySelector("[data-snowman-stage]"));
 const VISUAL_ASPECT_RATIOS = {
   "1:1": 1,
   "3:4": 3 / 4,
@@ -355,6 +358,26 @@ function syncVisibleVideos(state) {
   });
 }
 
+function renderMusicLogo(state, regularPlayback) {
+  const variant = state.config?.right_bg_variant === "bright" ? "bright" : "dark";
+  const christmasLogo = regularPlayback && state.config?.christmas_logo_enabled === true
+    ? christmasLogos.find((image) => image.dataset.christmasLogo === variant)
+    : null;
+  const loaded = christmasLogo?.complete && christmasLogo.naturalWidth > 0;
+  for (const image of christmasLogos) image.hidden = !loaded || image !== christmasLogo;
+  musicLogo.classList.toggle("has-christmas-logo", Boolean(loaded));
+}
+
+for (const image of christmasLogos) {
+  image.addEventListener("load", () => {
+    if (latestState) renderMusicLogo(latestState, isRegularPlayback(latestState));
+  });
+}
+
+function isRegularPlayback(state) {
+  return state.display?.mode === "now_playing" && !state.display.midinsert_active;
+}
+
 function render(state) {
   const previous = latestState;
   latestState = state;
@@ -403,6 +426,9 @@ function render(state) {
   renderFullscreenScenes(state);
   renderScene(state.display?.mode, Number(state.config?.transition_ms ?? 750));
   syncVisibleVideos(state);
+  const regularPlayback = isRegularPlayback(state);
+  renderMusicLogo(state, regularPlayback);
+  snowmanDisplay?.sync(state.config?.snowman, regularPlayback);
 }
 
 async function loadInitialState() {

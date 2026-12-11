@@ -60,6 +60,7 @@
   --copy-progress-track: #403d37;
   --copy-progress: var(--gold);
   --copy-accent: var(--gold);
+  --copy-logo: var(--khaki);
   grid-template-columns: minmax(0, var(--visual-panel-width)) minmax(0, 1fr);
   background: var(--ink);
 }
@@ -74,6 +75,7 @@
   --copy-progress-track: rgba(4, 0, 0, 0.2);
   --copy-progress: var(--brick);
   --copy-accent: var(--brick);
+  --copy-logo: var(--brick);
 }
 
 .music-visual {
@@ -182,11 +184,53 @@
   transition: background-color var(--transition-ms) ease, color var(--transition-ms) ease;
 }
 
+.music-copy .scene-topline {
+  gap: 12px;
+}
+
+.music-brand {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  gap: clamp(12px, 1.15vw, 22px);
+}
+
+.music-logo {
+  position: relative;
+  flex: none;
+  width: clamp(64px, 9.2vw, 176px);
+  aspect-ratio: 170 / 77;
+}
+
+.music-logo::before,
+.music-logo img {
+  position: absolute;
+  inset: 0;
+}
+
+.music-logo::before {
+  content: "";
+  background-color: var(--copy-logo);
+  mask: url("/assets/cord-logo-light-khaki.svg") center / contain no-repeat;
+}
+
+.music-logo.has-christmas-logo::before {
+  visibility: hidden;
+}
+
+.music-logo img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
 .music-copy .scene-topline .eyebrow {
   color: var(--copy-accent);
+  overflow-wrap: anywhere;
 }
 
 .music-copy .connection-pill {
+  flex: none;
   border-color: var(--copy-rule);
   color: var(--copy-muted);
 }

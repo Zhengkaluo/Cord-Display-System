@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import sqlite3
 import struct
 import tempfile
@@ -46,6 +47,58 @@ class UnifiedContentTestCase(unittest.TestCase):
         d = play(self.state, "B", 0)["display"]
         self.assertEqual(d["display_item_id"], saved["id"])
         self.assertEqual(d["insert_duration_seconds"], 20)
+
+    def test_settings_from_christmas_fall_version_survive_rollback(self):
+        config_path = self.root / "runtime.json"
+        config_path.write_text(json.dumps({
+            "config": {"christmas_fall_enabled": True, "visual_size": "tiny", "right_bg_variant": "bright"},
+            "content": {"promotion": {"title": "Guest coffee"}},
+        }), encoding="utf-8")
+        with closing(StateStore(config_path=config_path)) as state:
+            snapshot = state.snapshot()
+            self.assertEqual(snapshot["config"]["visual_size"], "tiny")
+            self.assertEqual(snapshot["config"]["right_bg_variant"], "bright")
+            self.assertEqual(snapshot["content"]["promotion"]["title"], "Guest coffee")
+            self.assertNotIn("christmas_fall_enabled", snapshot["config"])
+            self.assertFalse(snapshot["config"]["christmas_logo_enabled"])
+            state.update_config({"visual_size": "large"})
+        persisted = json.loads(config_path.read_text(encoding="utf-8"))
+        self.assertNotIn("christmas_fall_enabled", persisted["config"])
+        self.assertEqual(persisted["config"]["right_bg_variant"], "bright")
+
+    def test_snowman_settings_persist_without_interrupting_midinsert_preview(self):
+        config_path = self.root / "snowman-runtime.json"
+        item = self.library.create(poster())
+        options = {"enabled": True, "position": "center", "size": "large", "interval": 45}
+        with closing(StateStore(config_path=config_path)) as state:
+            state.update_config({"visual_size": "tiny", "midinsert_enabled": False})
+            preview = state.preview_midinsert(item)
+            self.assertTrue(preview["display"]["midinsert_active"])
+            changed = state.update_snowman(options)
+            self.assertEqual(changed["display"], preview["display"])
+            self.assertEqual(changed["config"], {**preview["config"], "snowman": options})
+
+        persisted = json.loads(config_path.read_text(encoding="utf-8"))
+        self.assertNotIn("snowman", persisted["config"])
+        self.assertEqual(persisted["snowman"], options)
+        with closing(StateStore(config_path=config_path)) as restored:
+            self.assertEqual(restored.snapshot()["config"], changed["config"])
+
+    def test_christmas_logo_persists_without_interrupting_midinsert_preview(self):
+        config_path = self.root / "logo-runtime.json"
+        item = self.library.create(poster())
+        with closing(StateStore(config_path=config_path)) as state:
+            state.update_snowman({"enabled": True})
+            preview = state.preview_midinsert(item)
+            self.assertFalse(preview["config"]["midinsert_enabled"])
+            self.assertTrue(preview["display"]["midinsert_active"])
+            changed = state.update_christmas_logo({"enabled": True})
+            self.assertEqual(changed["display"], preview["display"])
+            self.assertEqual(changed["config"], {**preview["config"], "christmas_logo_enabled": True})
+            state.update_config({"right_bg_variant": "bright"})
+
+        with closing(StateStore(config_path=config_path)) as restored:
+            self.assertEqual(restored.snapshot()["config"], {**changed["config"], "right_bg_variant": "bright"})
 
     def test_horizontal_is_skipped_mid_but_fullscreen_still_works(self):
         saved = self.library.create(poster(1920, 1080))

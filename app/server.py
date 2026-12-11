@@ -168,6 +168,22 @@ class FlowRequestHandler(BaseHTTPRequestHandler):
                 state = self.server.state_store.update_config(payload)
                 self._json_response(HTTPStatus.OK, state)
                 return
+            if path == "/api/snowman":
+                try:
+                    state = self.server.state_store.update_snowman(payload)
+                except OSError:
+                    self._json_response(HTTPStatus.INTERNAL_SERVER_ERROR, {"error": "无法保存围巾雪人设置"})
+                    return
+                self._json_response(HTTPStatus.OK, state)
+                return
+            if path == "/api/christmas-logo":
+                try:
+                    state = self.server.state_store.update_christmas_logo(payload)
+                except OSError:
+                    self._json_response(HTTPStatus.INTERNAL_SERVER_ERROR, {"error": "无法保存圣诞 Logo 设置"})
+                    return
+                self._json_response(HTTPStatus.OK, state)
+                return
             if path == "/api/display":
                 state = self.server.state_store.update_display(payload)
                 self._json_response(HTTPStatus.OK, state)

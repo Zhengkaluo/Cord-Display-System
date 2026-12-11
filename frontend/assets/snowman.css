@@ -1,0 +1,94 @@
+.snowman-stage {
+  --snowman-height-unit: 1vh;
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+}
+
+.snowman-stage[data-snowman-size="small"] { --snowman-width: 20.5; }
+.snowman-stage[data-snowman-size="standard"] { --snowman-width: 25.8; }
+.snowman-stage[data-snowman-size="large"] { --snowman-width: 30.2; }
+
+.snowman-actor {
+  position: absolute;
+  z-index: 1;
+  right: 3.75%;
+  bottom: 1.8%;
+  width: calc(var(--snowman-width, 25.8) * var(--snowman-height-unit));
+  max-width: 80%;
+  height: auto;
+  filter: drop-shadow(0 2px 5px rgba(37, 21, 14, 0.7));
+  pointer-events: none;
+}
+
+.snowman-stage[data-snowman-position="center"] .snowman-actor {
+  right: 50%;
+  transform: translateX(50%);
+}
+
+.snowman-card { grid-column: 1 / -1; }
+
+.snowman-fields {
+  display: grid;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  gap: 14px;
+  border: 0;
+}
+
+.snowman-sample {
+  container-type: inline-size;
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+  align-self: center;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  overflow: hidden;
+  background: #040000;
+  color: #f3ecdc;
+}
+
+.snowman-sample.is-bright { background: #d9c486; color: #040000; }
+
+.snowman-sample .snowman-stage {
+  --snowman-height-unit: 0.5625cqw;
+  display: grid;
+  place-items: center;
+  background: #4d3732;
+}
+
+.snowman-sample [data-snowman-cover] {
+  width: 100%;
+  aspect-ratio: 1;
+  object-fit: contain;
+}
+
+.snowman-sample-copy {
+  display: grid;
+  min-width: 0;
+  grid-template-rows: auto 1fr;
+  align-items: center;
+  padding: 4cqw;
+  overflow-wrap: anywhere;
+}
+
+.snowman-sample-logo {
+  width: 6cqw;
+  aspect-ratio: 170 / 77;
+  background-color: #d9c486;
+  mask: url("/assets/cord-logo-light-khaki.svg") center / contain no-repeat;
+}
+
+.snowman-sample.is-bright .snowman-sample-logo { background-color: #b03d25; }
+
+.snowman-sample [data-snowman-track] {
+  display: -webkit-box;
+  margin: 0 0 0.7cqw;
+  overflow: hidden;
+  font: 400 7cqw/1.04 Georgia, "Songti SC", serif;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+.snowman-sample [data-snowman-artist] { font-size: max(10px, 2.3cqw); }

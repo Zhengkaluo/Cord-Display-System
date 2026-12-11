@@ -69,6 +69,7 @@
 }
 
 .visual-card,
+.christmas-logo-card,
 .ambient-card {
   grid-column: 1 / -1;
 }

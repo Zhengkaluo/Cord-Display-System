@@ -27,6 +27,7 @@ RIGHT_BG_VARIANTS = {"dark", "bright"}
 BG_FILL_MODES = {"analogous", "contrast"}
 AMBIENT_MEDIA_TYPES = {"image", "video"}
 DISPLAY_MODES = {"now_playing", "promotion", "store_event", "ambient"}
+SNOWMAN_DEFAULTS = {"enabled": False, "position": "divider", "size": "standard", "interval": 75}
 CONFIG_FIELDS = {
     "source_mode",
     "transition_ms",
@@ -198,6 +199,8 @@ def initial_state() -> dict[str, Any]:
             "duration_max_seconds": 1800,
             "ambient_media_url": "",
             "ambient_media_type": "image",
+            "christmas_logo_enabled": False,
+            "snowman": SNOWMAN_DEFAULTS.copy(),
         },
         "system": {
             "connection": "ok",
@@ -211,6 +214,26 @@ def initial_state() -> dict[str, Any]:
 
 class StateValidationError(ValueError):
     pass
+
+
+def _updated_snowman_config(config: dict[str, Any], patch: dict[str, Any]) -> dict[str, Any]:
+    if not isinstance(patch, dict):
+        raise StateValidationError("snowman update must be a JSON object")
+    unknown = set(patch) - SNOWMAN_DEFAULTS.keys()
+    if unknown:
+        raise StateValidationError(f"unknown snowman fields: {', '.join(sorted(unknown))}")
+
+    updated = {**config, **patch}
+    if not isinstance(updated["enabled"], bool):
+        raise StateValidationError("snowman enabled must be a boolean")
+    if updated["position"] not in ("divider", "center"):
+        raise StateValidationError("snowman position must be divider or center")
+    if updated["size"] not in ("small", "standard", "large"):
+        raise StateValidationError("snowman size must be small, standard, or large")
+    interval = updated["interval"]
+    if type(interval) is not int or interval not in (45, 75, 120):
+        raise StateValidationError("snowman interval must be 45, 75, or 120 seconds")
+    return updated
 
 
 def _updated_config(config: dict[str, Any], patch: dict[str, Any]) -> dict[str, Any]:
@@ -413,10 +436,19 @@ class StateStore:
             try:
                 payload = json.loads(config_path.read_text(encoding="utf-8"))
                 persisted_config = payload.get("config", payload)
+                snowman_patch = payload.get("snowman", {})
+                if isinstance(persisted_config, dict):
+                    # Keep the other settings saved by versions with Christmas fall.
+                    persisted_config.pop("christmas_fall_enabled", None)
                 self._state["config"] = _updated_config(
                     self._state["config"],
                     persisted_config,
                 )
+                self._state["config"]["christmas_logo_enabled"] = payload.get("christmas_logo_enabled") is True
+                try:
+                    self._state["config"]["snowman"] = _updated_snowman_config(SNOWMAN_DEFAULTS, snowman_patch)
+                except StateValidationError:
+                    pass
                 if isinstance(payload.get("content"), dict):
                     content = self._state["content"]
                     for section in CONTENT_FIELDS:
@@ -534,6 +566,24 @@ class StateStore:
                 self._cancel_midinsert_timer_locked()
                 self._clear_midinsert_display_locked()
             self._persist_settings_locked()
+            return self._commit_locked()
+
+    def update_snowman(self, patch: dict[str, Any]) -> dict[str, Any]:
+        with self._lock:
+            current = self._state["config"]
+            snowman = _updated_snowman_config(current["snowman"], patch)
+            config = {**current, "snowman": snowman}
+            self._persist_settings_locked(config=config)
+            self._state["config"] = config
+            return self._commit_locked()
+
+    def update_christmas_logo(self, patch: dict[str, Any]) -> dict[str, Any]:
+        if not isinstance(patch, dict) or set(patch) != {"enabled"} or not isinstance(patch["enabled"], bool):
+            raise StateValidationError("Christmas logo requires one boolean field: enabled")
+        with self._lock:
+            config = {**self._state["config"], "christmas_logo_enabled": patch["enabled"]}
+            self._persist_settings_locked(config=config)
+            self._state["config"] = config
             return self._commit_locked()
 
     def update_display(self, patch: dict[str, Any]) -> dict[str, Any]:
@@ -704,16 +754,21 @@ class StateStore:
             self._persist_settings_locked()
             return self._commit_locked()
 
-    def _persist_settings_locked(self) -> None:
+    def _persist_settings_locked(self, *, config: dict[str, Any] | None = None) -> None:
         if not self._config_path:
             return
         self._config_path.parent.mkdir(parents=True, exist_ok=True)
         temporary = self._config_path.with_suffix(self._config_path.suffix + ".tmp")
+        settings = (self._state["config"] if config is None else config).copy()
+        snowman = settings.pop("snowman")
+        christmas_logo_enabled = settings.pop("christmas_logo_enabled")
         temporary.write_text(
             json.dumps(
                 {
-                    "config": self._state["config"],
+                    "config": settings,
                     "content": self._state["content"],
+                    "snowman": snowman,
+                    "christmas_logo_enabled": christmas_logo_enabled,
                 },
                 ensure_ascii=False,
                 indent=2,
