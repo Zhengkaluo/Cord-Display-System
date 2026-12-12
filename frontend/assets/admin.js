@@ -133,7 +133,7 @@ function renderVisualPreview(mode, visualUrl, track = {}) {
   const imageUrl = mode === "album_cover" ? String(track.cover_url || "") : String(visualUrl || "");
   const useVideo = mode === "video" && Boolean(visualUrl);
   visualPreviewVideo.style.display = useVideo ? "block" : "none";
-  visualPreviewArt.style.display = useVideo ? "none" : "grid";
+  visualPreviewArt.style.display = useVideo ? "none" : "block";
 
   if (useVideo) {
     if (visualPreviewVideo.getAttribute("src") !== visualUrl) {
@@ -148,7 +148,7 @@ function renderVisualPreview(mode, visualUrl, track = {}) {
   visualPreviewArt.style.backgroundImage = imageUrl
     ? `url(${JSON.stringify(imageUrl)})`
     : "";
-  visualPreviewArt.querySelector("span").style.display = imageUrl ? "none" : "block";
+  visualPreviewArt.style.backgroundSize = imageUrl ? "cover" : "";
 }
 
 function render(state) {
@@ -233,6 +233,15 @@ function render(state) {
     ambientForm.elements.ambient_media_url.value = state.config?.ambient_media_url || "";
     ambientFormInitialized = true;
   }
+  const scheduler = state.scheduler || {};
+  document.querySelector("#scheduler-diagnostics").textContent = [
+    state.display?.control_mode === "auto" ? "自动运行" : "手动模式 · 结束预览后请恢复自动",
+    "中段最近检查：" + (scheduler.midinsert_reason || "等待更新"),
+    "曲末最近检查：" + (scheduler.fullscreen_reason || "等待更新"),
+    "上次自动中段：" + (scheduler.last_midinsert || "本次启动后暂无"),
+    "上次自动全屏：" + (scheduler.last_fullscreen || "本次启动后暂无"),
+    ...(scheduler.midinsert_cooldowns || []).map(item => item.name + " · 冷却剩余 " + Math.ceil(item.remaining_seconds / 60) + " 分钟"),
+  ].join("\n");
   renderVisualPreview(visualMode, visualUrl, track);
   syncChristmasLogo(state);
   snowmanEditor?.sync(state);
@@ -792,6 +801,7 @@ displayItemForm.addEventListener("submit", async (event) => {
   data.enabled = displayItemForm.elements.enabled.checked;
   data.priority = Number(data.priority || 0);
   data.display_seconds = Number(data.display_seconds || 20);
+  data.midinsert_cooldown_minutes = Number(data.midinsert_cooldown_minutes ?? 30);
   data.media_width = data.media_height = 0;
   const button = displayItemForm.querySelector('[type="submit"]');
   button.disabled = true;

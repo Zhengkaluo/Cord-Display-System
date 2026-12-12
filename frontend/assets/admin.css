@@ -200,24 +200,10 @@ input[type="file"] {
 }
 
 #visual-preview-art {
-  display: grid;
-  place-items: center;
   min-height: 280px;
-  background:
-    radial-gradient(circle at 28% 30%, rgba(239, 218, 175, 0.9), transparent 34%),
-    radial-gradient(circle at 70% 62%, rgba(94, 110, 73, 0.88), transparent 40%),
-    linear-gradient(145deg, #413e31, #8e7a5d 50%, #20241c);
+  background: #f1ebdb url("/media/CORD_-Logo_-_-_1024.png") no-repeat;
   background-position: center;
-  background-size: cover;
-}
-
-#visual-preview-art span {
-  border: 1px solid rgba(255, 255, 255, 0.72);
-  color: rgba(255, 255, 255, 0.88);
-  padding: 0.2em 0.3em;
-  font-size: 36px;
-  font-weight: 700;
-  letter-spacing: 0.08em;
+  background-size: contain;
 }
 
 #visual-preview-video {

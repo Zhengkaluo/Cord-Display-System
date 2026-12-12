@@ -147,6 +147,9 @@ async function updateVisualBackground(url, mediaType, config) {
 }
 
 function renderVisual(state) {
+  const previousImage = musicScene.querySelector("[data-visual-image]");
+  const previousBounds = previousImage?.getBoundingClientRect();
+  const previousSource = previousImage?.getAttribute("src");
   const track = state.track || {};
   const config = state.config || {};
   const display = state.display || {};
@@ -210,6 +213,28 @@ function renderVisual(state) {
     }
     video.pause();
     if (image.getAttribute("src") !== imageUrl) {
+      panel.querySelectorAll("[data-outgoing-image]").forEach(element => element.remove());
+      if (previousSource && previousBounds?.width && image.complete && image.naturalWidth > 0) {
+        const outgoing = image.cloneNode();
+        outgoing.removeAttribute("data-visual-image");
+        outgoing.setAttribute("data-outgoing-image", "");
+        outgoing.style.cssText = `position:fixed;left:${previousBounds.left}px;top:${previousBounds.top}px;width:${previousBounds.width}px;height:${previousBounds.height}px;object-fit:contain;pointer-events:none;z-index:1;`;
+        panel.append(outgoing);
+        const fade = outgoing.animate([{ opacity: 1 }, { opacity: 0 }], {
+          duration: Number(config.transition_ms ?? 750), easing: "ease-in-out", fill: "forwards",
+        });
+        fade.finished.then(() => outgoing.remove(), () => outgoing.remove());
+      }
+      image.style.visibility = "hidden";
+      image.onload = () => {
+        if (image.getAttribute("src") === imageUrl) {
+          image.style.visibility = "";
+          image.getAnimations().forEach(animation => animation.cancel());
+          image.animate([{ opacity: 0 }, { opacity: 1 }], {
+            duration: Number(config.transition_ms ?? 750), easing: "ease-in-out",
+          });
+        }
+      };
       if (imageUrl) image.src = imageUrl;
       else image.removeAttribute("src");
     }
@@ -278,7 +303,6 @@ function renderFullscreenScene(scene, content, config, options = {}) {
   const hasMedia = Boolean(url);
   scene._fitThreshold = Number(config.fullscreen_fit_threshold ?? 0.05);
   scene.classList.toggle("has-media", hasMedia);
-  if (fallback) fallback.hidden = hasMedia;
 
   setScopedText(scene, "[data-fullscreen-eyebrow]", content.eyebrow, "CORD UPDATE");
   setScopedLines(scene, "[data-fullscreen-title]", content.title, "CORD");
@@ -294,15 +318,22 @@ function renderFullscreenScene(scene, content, config, options = {}) {
 
   const media = useVideo ? video : image;
   if (hasMedia && media) {
-    const loadedEvent = useVideo ? "loadedmetadata" : "load";
-    media.addEventListener(loadedEvent, () => applyFullscreenFit(scene), { once: true });
+    const updateReadiness = () => {
+      if (media.hidden || media.getAttribute("src") !== url) return;
+      const ready = useVideo ? !video.error && video.readyState >= 2 : image.complete && image.naturalWidth > 0;
+      if (fallback) fallback.hidden = ready;
+      applyFullscreenFit(scene);
+    };
+    if (useVideo) video.onloadeddata = updateReadiness;
+    else image.onload = updateReadiness;
+    media.onerror = updateReadiness;
     if (media.getAttribute("src") !== url) {
       media.src = url;
       if (useVideo) media.load();
     }
-    applyFullscreenFit(scene);
-
+    updateReadiness();
   } else {
+    if (fallback) fallback.hidden = false;
     const panel = scene.querySelector("[data-fullscreen-panel]");
     if (panel) {
       panel.dataset.fit = "fallback";

@@ -31,6 +31,19 @@ class WindowsMouseKeepAwakeTest(unittest.TestCase):
 
 
 class WindowsServerReplacementTest(unittest.TestCase):
+    @patch("app.windows_startup._port_is_available")
+    @patch("app.windows_startup.HTTPConnection")
+    def test_connect_timeout_continues_only_when_port_can_be_reserved(self, http, available):
+        http.return_value.connect.side_effect = TimeoutError("timed out")
+        available.return_value = True
+        stop_previous_server(8765)
+        available.assert_called_once_with(8765)
+
+        available.return_value = False
+        with self.assertRaisesRegex(RuntimeError, "127.0.0.1:8765 timed out"):
+            stop_previous_server(8765)
+        http.return_value.request.assert_not_called()
+
     @patch("app.windows_startup.HTTPConnection")
     def test_port_available(self, http):
         http.return_value.connect.side_effect = ConnectionRefusedError

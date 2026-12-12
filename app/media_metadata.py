@@ -175,6 +175,9 @@ def media_aspect(item: dict[str, Any]) -> float | None:
     return None
 
 
+VISUAL_SIZES = {"mini", "tiny", "small", "medium", "large", "fill"}
+
+
 def midinsert_eligible(item: dict[str, Any]) -> bool:
     aspect = media_aspect(item)
     return (

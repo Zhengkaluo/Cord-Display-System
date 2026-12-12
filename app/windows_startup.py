@@ -1,5 +1,6 @@
 import ctypes
 import json
+import socket
 import subprocess
 import sys
 from contextlib import closing, contextmanager
@@ -15,28 +16,49 @@ SYNCHRONIZE = 0x00100000
 WAIT_OBJECT_0 = 0
 
 
+def _port_is_available(port: int) -> bool:
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
+        probe.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        try:
+            probe.bind(("127.0.0.1", port))
+        except OSError:
+            return False
+    return True
+
+
 def _connection_owner(port: int, client_port: int) -> int:
-    command = (
-        f"Get-NetTCPConnection -LocalAddress 127.0.0.1 -LocalPort {port} "
-        f"-RemoteAddress 127.0.0.1 -RemotePort {client_port} -State Established -ErrorAction Stop "
-        "| Select-Object -ExpandProperty OwningProcess"
-    )
+    connection = [b"TCP", f"127.0.0.1:{port}".encode("ascii"), f"127.0.0.1:{client_port}".encode("ascii")]
     try:
         result = subprocess.run(
-            ["powershell", "-NoProfile", "-NonInteractive", "-Command", command],
+            ["netstat.exe", "-ano", "-p", "tcp"],
             check=True, capture_output=True, timeout=8,
         )
-        return int(result.stdout.strip())
+        # Match the server side of the exact connection. State labels can be localized.
+        owners = []
+        for line in result.stdout.splitlines():
+            fields = line.split()
+            if len(fields) == 5 and fields[:3] == connection:
+                owners.append(int(fields[-1]))
+        if len(owners) == 1 and owners[0] > 0:
+            return owners[0]
     except (subprocess.SubprocessError, ValueError) as exc:
         raise RuntimeError(f"Could not identify the process on port {port}.") from exc
+    raise RuntimeError(f"Could not identify the process on port {port}.")
 
 
-def stop_previous_server(port: int) -> None:
+def stop_previous_server(port: int) -> bool:
     with closing(HTTPConnection("127.0.0.1", port, timeout=3)) as connection:
         try:
             connection.connect()
         except ConnectionRefusedError:
-            return
+            return False
+        except TimeoutError as exc:
+            if _port_is_available(port):
+                return False
+            raise RuntimeError(
+                f"Connection to 127.0.0.1:{port} timed out and the port could not "
+                "be reserved. The existing service was not stopped."
+            ) from exc
 
         # Pin the process that owns this connection before reading its health response.
         pid = _connection_owner(port, connection.sock.getsockname()[1])
@@ -77,6 +99,7 @@ def stop_previous_server(port: int) -> None:
                 raise RuntimeError(f"CORD process {pid} did not exit within 5 seconds.")
         finally:
             kernel.CloseHandle(process)
+        return True
 
 
 class MouseInput(ctypes.Structure):

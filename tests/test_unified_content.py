@@ -145,6 +145,34 @@ class UnifiedContentTestCase(unittest.TestCase):
         self.assertEqual((saved["media_width"], saved["media_height"]), (1920, 1080))
         self.assertFalse(saved["midinsert_eligible"])
 
+    def test_midinsert_size_applies_to_preview_and_next_playback(self):
+        self.state.update_config({"visual_size": "small"})
+        saved = self.library.create(poster(midinsert_size="fill"))
+        self.assertEqual(self.state.preview_midinsert(saved)["display"]["midinsert_size"], "fill")
+        updated = self.library.update(saved["id"], {"midinsert_size": "large"})
+        self.assertEqual(self.state.content_changed(saved["id"])["display"]["midinsert_size"], "fill")
+        self.state.update_display({"control_mode": "auto"})
+        self.assertEqual(play(self.state, "A", 160)["display"]["midinsert_size"], updated["midinsert_size"])
+        inherited = self.library.update(saved["id"], {"midinsert_size": ""})
+        self.assertEqual(self.state.preview_midinsert(inherited)["display"]["midinsert_size"], "small")
+        with self.assertRaises(DisplayItemValidationError):
+            self.library.update(saved["id"], {"midinsert_size": "unsupported"})
+
+    def test_existing_placement_library_backs_up_midinsert_size_upgrade(self):
+        record = self.library.create(poster(insert_placement="midinsert"))
+        path = self.library.database_path
+        with closing(sqlite3.connect(path)) as connection, connection:
+            connection.execute("ALTER TABLE display_items DROP COLUMN midinsert_size")
+        upgraded = DisplayItemStore(path)
+        self.assertEqual(upgraded.get(record["id"])["midinsert_size"], "")
+        backup = path.with_name(path.name + ".pre-midinsert-size.bak")
+        with closing(sqlite3.connect(backup)) as connection:
+            columns = {row[1] for row in connection.execute("PRAGMA table_info(display_items)")}
+            self.assertNotIn("midinsert_size", columns)
+            self.assertEqual(connection.execute("SELECT insert_placement FROM display_items").fetchone()[0], "midinsert")
+        upgraded.update(record["id"], {"midinsert_size": "fill"})
+        self.assertEqual(DisplayItemStore(path).get(record["id"])["midinsert_size"], "fill")
+
     def test_video_is_supported_in_both_payloads(self):
         saved = self.library.create(poster(media_type="video", media_url="https://example.com/loop.mp4", display_seconds=12))
         self.assertEqual(saved["image_url"], "")
@@ -158,7 +186,7 @@ class UnifiedContentTestCase(unittest.TestCase):
         self.assertEqual(state["display"]["insert_duration_seconds"], 12)
 
     def test_edit_does_not_mutate_active_mid_snapshot(self):
-        saved = self.library.create(poster(display_seconds=12))
+        saved = self.library.create(poster(display_seconds=12, midinsert_cooldown_minutes=0))
         before = play(self.state, "A", 160)["display"]
         self.library.update(saved["id"], {"media_url": "https://example.com/new.png", "media_width": 1200, "media_height": 900, "display_seconds": 30})
         self.state.content_changed(saved["id"])

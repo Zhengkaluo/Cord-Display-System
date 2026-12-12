@@ -15,13 +15,12 @@ from pathlib import Path
 from typing import Any, Callable
 
 from .position_reliability import evaluate_position_reliability, format_skip_log
-from .media_metadata import media_aspect, midinsert_eligible
+from .media_metadata import VISUAL_SIZES, media_aspect, midinsert_eligible
 
 
 PLAYBACK_STATUSES = {"playing", "paused", "stopped"}
 VISUAL_MODES = {"album_cover", "image", "video"}
 VISUAL_ASPECTS = {"1:1", "3:4", "4:3", "2:3", "9:16", "9:19.5"}
-VISUAL_SIZES = {"mini", "tiny", "small", "medium", "large", "fill"}
 VISUAL_FRAMES = {"none", "light", "dark"}
 RIGHT_BG_VARIANTS = {"dark", "bright"}
 BG_FILL_MODES = {"analogous", "contrast"}
@@ -197,7 +196,7 @@ def initial_state() -> dict[str, Any]:
             "midinsert_enabled": False,
             "duration_min_seconds": 30,
             "duration_max_seconds": 1800,
-            "ambient_media_url": "",
+            "ambient_media_url": "/media/filter-coffee-menu-01.png",
             "ambient_media_type": "image",
             "christmas_logo_enabled": False,
             "snowman": SNOWMAN_DEFAULTS.copy(),
@@ -264,11 +263,13 @@ def _updated_config(config: dict[str, Any], patch: dict[str, Any]) -> dict[str, 
         if not isinstance(value, bool):
             raise StateValidationError("auto_insert_enabled must be a boolean")
         updated["auto_insert_enabled"] = value
-    if "insert_min_interval_minutes" in patch:
-        value = patch["insert_min_interval_minutes"]
+    for field in ("insert_min_interval_minutes",):
+        if field not in patch:
+            continue
+        value = patch[field]
         if isinstance(value, bool) or not isinstance(value, (int, float)) or not 0 <= value <= 120:
-            raise StateValidationError("insert_min_interval_minutes must be between 0 and 120")
-        updated["insert_min_interval_minutes"] = float(value)
+            raise StateValidationError(f"{field} must be between 0 and 120")
+        updated[field] = float(value)
     if "visual_mode" in patch:
         value = patch["visual_mode"]
         if value not in VISUAL_MODES:
@@ -421,6 +422,7 @@ class StateStore:
         self._insert_timer: threading.Timer | None = None
         self._last_display_item_id: int | None = None
         self._last_auto_insert_monotonic: float | None = None
+        self._last_auto_midinsert_by_id: dict[int, float] = {}
         self._hourly_inserts: deque[tuple[float, float]] = deque()
         self._midinsert_timer: threading.Timer | None = None
         self._midinsert_cursor: int = 0
@@ -438,8 +440,9 @@ class StateStore:
                 persisted_config = payload.get("config", payload)
                 snowman_patch = payload.get("snowman", {})
                 if isinstance(persisted_config, dict):
-                    # Keep the other settings saved by versions with Christmas fall.
+                    persisted_config = dict(persisted_config)
                     persisted_config.pop("christmas_fall_enabled", None)
+                    persisted_config.pop("midinsert_cooldown_minutes", None)
                 self._state["config"] = _updated_config(
                     self._state["config"],
                     persisted_config,
@@ -461,10 +464,16 @@ class StateStore:
                     self._state["content"] = content
             except (OSError, json.JSONDecodeError, StateValidationError):
                 pass
+        self._state["scheduler"] = {
+            "midinsert_reason": "等待曲目更新",
+            "fullscreen_reason": "等待符合条件的曲末",
+            "last_midinsert": "", "last_fullscreen": "",
+        }
         self._apply_artist_match_locked()
 
     def snapshot(self) -> dict[str, Any]:
         with self._lock:
+            self._refresh_cooldowns_locked()
             return copy.deepcopy(self._state)
 
     def subscribe(self) -> queue.Queue[dict[str, Any]]:
@@ -541,7 +550,17 @@ class StateStore:
             )
             self._state["track"] = track
             current_identity = self._track_identity(track)
-            if current_identity != previous_identity:
+            restarted = (
+                current_identity == previous_identity
+                and previous_track.get("playback_status") == "playing"
+                and isinstance(previous_track.get("position"), (int, float))
+                and isinstance(track.get("position"), (int, float))
+                and previous_track.get("duration", 0)
+                and previous_track["duration"] - previous_track["position"] <= 6
+                and track["position"] + 6 < previous_track["position"]
+            )
+            if current_identity != previous_identity or restarted:
+                self._midinsert_triggered_identity = None
                 self._observed_playing_seconds = 0.0
             self._observed_track_identity = current_identity
             self._observed_at = observed_now
@@ -843,6 +862,7 @@ class StateStore:
     def _try_start_auto_insert_locked(self) -> bool:
         config = self._state["config"]
         if not config.get("auto_insert_enabled") or not self._display_item_provider:
+            self._state["scheduler"]["fullscreen_reason"] = "自动曲末关闭或内容源不可用"
             return False
 
         now = time.monotonic()
@@ -851,10 +871,12 @@ class StateStore:
             self._last_auto_insert_monotonic is not None
             and now - self._last_auto_insert_monotonic < minimum_interval
         ):
+            self._state["scheduler"]["fullscreen_reason"] = "曲末最小间隔未到"
             return False
 
         items = [item for item in self._display_item_provider() if item.get("insert_placement") != "midinsert"]
         if not items:
+            self._state["scheduler"]["fullscreen_reason"] = "没有有效曲末素材"
             return False
         candidates = [
             item for item in items if int(item["id"]) != self._last_display_item_id
@@ -876,6 +898,7 @@ class StateStore:
         used_seconds = sum(entry[1] for entry in self._hourly_inserts)
         hourly_budget = float(config.get("non_music_hourly_max_percent", 10)) * 36
         if hourly_budget <= 0 or used_seconds + duration > hourly_budget:
+            self._state["scheduler"]["fullscreen_reason"] = "每小时预算不足"
             return False
 
         self._cancel_midinsert_timer_locked()
@@ -908,6 +931,8 @@ class StateStore:
         timer.daemon = True
         self._insert_timer = timer
         timer.start()
+        self._state["scheduler"]["fullscreen_reason"] = "已触发自动全屏"
+        self._state["scheduler"]["last_fullscreen"] = f"{_utc_now()} · {item.get('name', item['id'])}"
         return True
 
     def _cancel_insert_timer_locked(self) -> None:
@@ -925,29 +950,36 @@ class StateStore:
 
         # 插播进行中：由 _midinsert_timer 负责切回；此处仅保证换曲时不重置计时（跨曲延续天然满足）。
         if display.get("midinsert_active"):
+            self._state["scheduler"]["midinsert_reason"] = "中段展示中"
             return
 
         # 总开关关闭、或已被 R8 场景插播占据、或非 now_playing 常态时，不触发。
         if not config.get("midinsert_enabled"):
+            self._state["scheduler"]["midinsert_reason"] = "中段开关关闭"
             return
         if self._scheduled_insert_active_locked():
+            self._state["scheduler"]["midinsert_reason"] = "自动全屏展示中"
             return
         if display.get("mode") != "now_playing":
+            self._state["scheduler"]["midinsert_reason"] = "当前不是歌曲画面"
             return
 
         track = self._state["track"]
         if track.get("playback_status") != "playing":
+            self._state["scheduler"]["midinsert_reason"] = "播放器未在播放"
             return
 
         identity = self._track_identity(track)
         # 一曲一次：本曲已触发过则不再触发。
         if identity == self._midinsert_triggered_identity:
+            self._state["scheduler"]["midinsert_reason"] = "本次歌曲播放已触发中段"
             return
 
         # 曲总时长门槛。
         duration = track.get("duration")
         min_song = float(config.get("insert_min_song_seconds", 240))
         if not isinstance(duration, (int, float)) or duration <= min_song:
+            self._state["scheduler"]["midinsert_reason"] = "歌曲未超过最短曲长"
             return
 
         # 通用 position 可信度判定；不可信则跳过并打 [INSERT-SKIP]（按曲去重）。
@@ -958,6 +990,7 @@ class StateStore:
             float(config.get("duration_max_seconds", 1800)),
         )
         if not reliable:
+            self._state["scheduler"]["midinsert_reason"] = f"进度不可信：{reason}"
             if identity != self._midinsert_last_skip_identity:
                 print(
                     format_skip_log(
@@ -976,18 +1009,31 @@ class StateStore:
         percent = float(config.get("insert_at_percent", 50))
         progress = (float(track["position"]) / float(duration)) * 100
         if progress < percent:
+            self._state["scheduler"]["midinsert_reason"] = "尚未达到中段进度"
             return
 
-        self._try_start_midinsert_locked(identity)
+        self._try_start_midinsert_locked(identity, automatic=True)
 
-    def _try_start_midinsert_locked(self, identity: tuple[str, str, str]) -> None:
+    def _try_start_midinsert_locked(self, identity: tuple[str, str, str], automatic: bool = False) -> None:
         if not self._display_item_provider:
             return
         pool = sorted((item for item in self._display_item_provider() if midinsert_eligible(item)), key=lambda item: int(item["id"]))
         if not pool:
             # 空池 / 全失效：静默不插播，标记本曲已判定避免重复评估。
-            self._midinsert_triggered_identity = identity
+            self._state["scheduler"]["midinsert_reason"] = "没有符合投放位置、比例和有效期的中段素材"
             return
+
+        now = time.monotonic()
+        if automatic:
+            pool = [
+                item for item in pool
+                if int(item["id"]) not in self._last_auto_midinsert_by_id
+                or now - self._last_auto_midinsert_by_id[int(item["id"])]
+                >= float(item.get("midinsert_cooldown_minutes", 30)) * 60
+            ]
+            if not pool:
+                self._state["scheduler"]["midinsert_reason"] = "所有中段候选仍在冷却"
+                return
 
         if self._midinsert_cursor >= len(pool):
             self._midinsert_cursor = 0
@@ -999,6 +1045,10 @@ class StateStore:
             if alternatives:
                 media = alternatives[0]
                 self._midinsert_cursor = (pool.index(media) + 1) % len(pool)
+        if automatic:
+            self._last_auto_midinsert_by_id[int(media["id"])] = now
+            self._state["scheduler"]["midinsert_reason"] = "已触发自动中段"
+            self._state["scheduler"]["last_midinsert"] = f"{_utc_now()} · {media.get('name', media['id'])}"
         hold_seconds = float(media.get("display_seconds") or 20)
         self._last_content_media_url = str(media["media_url"])
 
@@ -1009,13 +1059,14 @@ class StateStore:
                 "midinsert_media_url": str(media.get("media_url") or ""),
                 "midinsert_media_type": str(media.get("media_type") or "image"),
                 "midinsert_aspect": str(media_aspect(media) or 1),
-                "midinsert_size": str(self._state["config"].get("visual_size") or "medium"),
+                "midinsert_size": media.get("midinsert_size") or self._state["config"].get("visual_size") or "medium",
                 "midinsert_ends_at": (
                     datetime.now(timezone.utc) + timedelta(seconds=hold_seconds)
                 ).isoformat(timespec="seconds"),
             }
         )
-        self._midinsert_triggered_identity = identity
+        if automatic:
+            self._midinsert_triggered_identity = identity
 
         self._cancel_midinsert_timer_locked()
         generation = self._midinsert_generation
@@ -1146,7 +1197,25 @@ class StateStore:
             self._state["system"] = system
             return self._commit_locked()
 
+    def _refresh_cooldowns_locked(self) -> None:
+        now = time.monotonic()
+        items = self._display_item_provider() if self._display_item_provider else []
+        self._state["scheduler"]["midinsert_cooldowns"] = [
+            {
+                "id": item["id"], "name": item.get("name", str(item["id"])),
+                "remaining_seconds": max(0, round(
+                    float(item.get("midinsert_cooldown_minutes", 30)) * 60
+                    - (now - self._last_auto_midinsert_by_id[int(item["id"])])))
+                    if int(item["id"]) in self._last_auto_midinsert_by_id else 0,
+            }
+            for item in items if midinsert_eligible(item)
+        ]
+
     def _commit_locked(self) -> dict[str, Any]:
+        self._refresh_cooldowns_locked()
+        if self._state["display"]["control_mode"] != "auto":
+            self._state["scheduler"]["midinsert_reason"] = "手动模式，自动中段暂停"
+            self._state["scheduler"]["fullscreen_reason"] = "手动模式，自动曲末暂停"
         self._state["revision"] += 1
         self._state["updated_at"] = _utc_now()
         snapshot = copy.deepcopy(self._state)

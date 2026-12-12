@@ -84,6 +84,7 @@
           <button type="button" data-scene-mode="ambient">门店宣传</button>
         </div>
         <p class="form-message" id="scene-message" role="status"></p>
+        <p id="scheduler-diagnostics" class="field-note" style="white-space: pre-line" role="status"></p>
         <form id="scheduler-form" class="scheduler-form">
           <div class="form-title-row">
             <div>
@@ -99,7 +100,6 @@
           <div class="triple-fields">
             <label>中段插播最短曲长（秒）<input name="insert_min_song_seconds" type="number" min="0" max="86400" step="1" value="240"></label>
             <label>中段触发进度（%）<input name="insert_at_percent" type="number" min="0" max="100" step="1" value="50"></label>
-
           </div>
           <div class="split-fields">
             <label class="enabled-field"><input name="midinsert_enabled" type="checkbox"> 启用左侧中段插播</label>
@@ -203,7 +203,7 @@
             <p class="form-message" id="visual-message" role="status"></p>
           </form>
           <div class="visual-preview" aria-label="左侧视觉预览">
-            <div id="visual-preview-art"><span>CORD</span></div>
+            <div id="visual-preview-art"></div>
             <video id="visual-preview-video" muted loop playsinline></video>
           </div>
         </div>
@@ -422,6 +422,19 @@
             <label>从本机选择素材<input name="media_file" type="file" accept="image/png,image/jpeg,image/webp,image/gif,image/svg+xml,video/mp4,video/webm,video/quicktime,video/x-m4v"></label>
           </div>
           <p class="field-note">左侧中段需要尺寸已确认的非 16:9 图片或视频（16:9 含约 3% 容差）。视频静音循环至展示结束。纯文字用于曲末品牌备用画面。</p>
+          <label>本条中段冷却（分钟）<input name="midinsert_cooldown_minutes" type="number" min="0" max="120" step="1" value="30"><small class="field-help">从本条上次自动中段开始计时，0 为每首符合条件的歌都可参与。</small></label>
+          <label>中段海报尺寸
+            <select name="midinsert_size">
+              <option value="">沿用全局尺寸</option>
+              <option value="mini">最小</option>
+              <option value="tiny">更小</option>
+              <option value="small">小</option>
+              <option value="medium">中</option>
+              <option value="large">大</option>
+              <option value="fill">铺满高度</option>
+            </select>
+            <small class="field-help">仅在左侧中段生效，素材等比完整显示。</small>
+          </label>
           <div class="display-item-image-preview" id="display-item-image-preview" aria-label="内容图片预览">
             <span>未选择图片，使用抽象图案母版</span>
             <img alt="内容图片预览">

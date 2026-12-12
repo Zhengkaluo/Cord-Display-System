@@ -84,6 +84,7 @@ try {
   assert.equal(await evaluate('document.querySelector("#insert-media-form") === null'), true);
   assert.equal(await evaluate('document.querySelector("#artist-event-form [name=priority], #artist-event-form [name=active_from], #artist-event-form [name=active_until]") === null'), true);
   assert.equal(await evaluate('document.querySelector("#display-item-form [name=display_seconds]").value'), '20');
+  assert.equal(await evaluate('document.querySelector("[name=midinsert_cooldown_minutes]").value'), '30');
   checks.push('Unified tabs, removed duplicate library, simplified artist form, default duration 20');
 
   await evaluate(`(async () => {
@@ -105,6 +106,8 @@ try {
     form.elements.name.value = 'Browser validation video';
     form.elements.category.value = 'store_event';
     form.elements.display_seconds.value = '20';
+    form.elements.midinsert_size.value = 'fill';
+    form.elements.midinsert_cooldown_minutes.value = '5';
     form.requestSubmit();
     return true;
   })()`);
@@ -115,6 +118,8 @@ try {
   assert.equal(video.media_width, 360);
   assert.equal(video.media_height, 640);
   assert.equal(video.midinsert_eligible, true);
+  assert.equal(video.midinsert_size, 'fill');
+  assert.equal(video.midinsert_cooldown_minutes, 5);
   checks.push('Real WebM upload through the unified editor; actual dimensions recognized');
 
   await send('Page.navigate', { url: base + '/display' });
@@ -129,6 +134,7 @@ try {
   checks.push('Leaving fullscreen pauses hidden video');
   await api(`/api/display-items/${video.id}/preview-mid`, 'POST', {});
   await until('document.querySelector("[data-visual-video]")?.currentTime > 0.1 && !document.querySelector("[data-visual-video]")?.paused');
+  assert.equal(await evaluate('document.querySelector("[data-scene=now_playing]").dataset.visualSize'), 'fill');
   assert.equal(await evaluate('document.querySelector("[data-visual-video]").muted'), true);
   checks.push('Same video plays in the left midinsert');
   await api(`/api/display-items/${video.id}`, 'PUT', { enabled: false });
@@ -137,12 +143,59 @@ try {
 
   await send('Page.navigate', { url: base + '/admin' });
   await until('Boolean(document.querySelector("#display-item-form"))');
-  await evaluate(`(() => { const form = document.querySelector('#display-item-form'); form.elements.name.value = 'Browser horizontal'; form.elements.category.value = 'promotion'; form.elements.media_url.value = '/media/generated_requested_images/P01_promotion_coffee_16x9.png'; form.requestSubmit(); })()`);
+  await evaluate(`(() => { const form = document.querySelector('#display-item-form'); form.elements.name.value = 'Browser horizontal'; form.elements.category.value = 'promotion'; form.elements.media_url.value = '/media/guest-roaster-hao.png'; form.requestSubmit(); })()`);
   await until('document.querySelector("#display-item-message").textContent.includes("内容已新增")');
   const horizontal = (await api('/api/display-items')).items.find(item => item.name === 'Browser horizontal');
   assert.equal(horizontal.midinsert_eligible, false);
   assert.equal(await evaluate(`document.querySelector('button[data-display-item-action="preview-mid"][data-display-item-id="${horizontal.id}"]').disabled`), true);
   checks.push('16:9 image saved through UI; midinsert preview disabled');
+  const missing = await api('/api/display-items', 'POST', {
+    name: 'Missing fullscreen image', category: 'promotion', media_url: '/media/missing-fullscreen.png',
+  });
+  await send('Page.navigate', { url: base + '/display' });
+  await until('Boolean(document.querySelector("[data-scene=promotion]"))');
+  await api(`/api/display-items/${missing.id}/preview`, 'POST', {});
+  await until(`(() => {
+    const scene = document.querySelector('[data-scene=promotion].is-active');
+    const image = scene?.querySelector('[data-fullscreen-image]');
+    return image?.getAttribute('src') === '/media/missing-fullscreen.png' &&
+      image.complete && image.naturalWidth === 0 && !scene.querySelector('[data-fullscreen-fallback]').hidden;
+  })()`);
+  await api(`/api/display-items/${horizontal.id}/preview`, 'POST', {});
+  await until(`(() => {
+    const scene = document.querySelector('[data-scene=promotion].is-active');
+    const image = scene?.querySelector('[data-fullscreen-image]');
+    return image?.naturalWidth > 0 && scene.querySelector('[data-fullscreen-fallback]').hidden;
+  })()`);
+  checks.push('Fullscreen fallback remains visible on image failure and clears on the next successful preview');
+  for (const filename of ['guest-roaster-hao.png', 'filter-coffee-menu-01-2.png']) {
+    const item = await api('/api/display-items', 'POST', {
+      name: filename, category: 'promotion', media_url: '/media/' + filename,
+    });
+    await api(`/api/display-items/${item.id}/preview`, 'POST', {});
+    await until(`(() => {
+      const scene = document.querySelector('[data-scene=promotion].is-active');
+      const img = scene?.querySelector('[data-fullscreen-image]');
+      return img?.getAttribute('src') === '/media/${filename}' && img.complete && img.naturalWidth === 7680
+        && !img.hidden && scene.querySelector('[data-fullscreen-fallback]').hidden;
+    })()`, 30000);
+    const screenshot = await send('Page.captureScreenshot', { format: 'png' });
+    await writeFile(resolve(root, 'data/unified-preview/' + filename), Buffer.from(screenshot.data, 'base64'));
+    checks.push('Actual poster decoded and rendered: ' + filename);
+  }
+  await api('/api/display', 'POST', { control_mode: 'auto' });
+  await api('/api/mock/track', 'POST', { cover_url: '/media/guest-roaster-hao.png' });
+  await until('document.querySelector("[data-visual-image]").naturalWidth === 7680');
+  const welcome = await api('/api/display-items', 'POST', {
+    name: 'Welcome fade test', category: 'store_event', media_url: '/media/' + encodeURIComponent('欢迎-竖版.png'),
+    midinsert_size: 'fill',
+  });
+  await api(`/api/display-items/${welcome.id}/preview-mid`, 'POST', {});
+  await until('document.querySelector("[data-visual-image]").naturalWidth === 6144 && document.querySelector("[data-visual-image]").style.visibility !== "hidden"', 30000);
+  await until('document.querySelector("[data-outgoing-image]") === null');
+  await api('/api/display', 'POST', { control_mode: 'auto' });
+  await until('document.querySelector("[data-visual-image]").naturalWidth === 7680 && document.querySelector("[data-visual-image]").style.visibility !== "hidden"');
+  checks.push('Actual welcome poster fades in and restores album image; outgoing image is removed');
   assert.equal(errors.length, 0, JSON.stringify(errors));
   await writeFile(resultsPath, JSON.stringify({ ok: true, checks, errors }, null, 2));
   console.log(JSON.stringify({ ok: true, checks }, null, 2));

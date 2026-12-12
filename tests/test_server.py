@@ -94,7 +94,7 @@ class ServerTestCase(unittest.TestCase):
 
     def test_state_contract(self) -> None:
         state = self.get_json("/api/state")
-        self.assertEqual(set(state), {"schema_version", "revision", "updated_at", "track", "display", "content", "config", "system"})
+        self.assertEqual(set(state), {"schema_version", "revision", "updated_at", "track", "display", "content", "config", "system", "scheduler"})
         self.assertIn("position", state["track"])
         self.assertIn("duration", state["track"])
         self.assertIn("source_track_id", state["track"])
@@ -115,11 +115,14 @@ class ServerTestCase(unittest.TestCase):
         self.assertEqual(state["config"]["insert_min_song_seconds"], 240)
         self.assertEqual(state["config"]["insert_at_percent"], 50)
         self.assertEqual(state["config"]["insert_hold_seconds"], 20)
-        self.assertEqual(state["config"]["ambient_media_url"], "")
         self.assertEqual(state["config"]["ambient_media_type"], "image")
         self.assertEqual(state["config"]["snowman"], {
             "enabled": False, "position": "divider", "size": "standard", "interval": 75,
         })
+
+    def test_default_ambient_image_url(self) -> None:
+        config = StateStore().snapshot()["config"]
+        self.assertEqual(config["ambient_media_url"], "/media/filter-coffee-menu-01.png")
 
     def test_track_update_changes_revision(self) -> None:
         before = self.get_json("/api/state")

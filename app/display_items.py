@@ -6,15 +6,16 @@ from datetime import date, datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from .media_metadata import local_media_path, read_dimensions, media_aspect, midinsert_eligible
+from .media_metadata import VISUAL_SIZES, local_media_path, read_dimensions, media_aspect, midinsert_eligible
 
 
 ITEM_FIELDS = {
     "name", "category", "content_type", "eyebrow", "title", "details", "callout", "footer",
     "media_url", "media_type", "media_width", "media_height", "image_url",
     "active_from", "active_until", "enabled", "priority", "display_seconds", "insert_placement",
+    "midinsert_size", "midinsert_cooldown_minutes",
 }
-TEXT_FIELDS = ITEM_FIELDS - {"enabled", "priority", "display_seconds", "media_width", "media_height"}
+TEXT_FIELDS = ITEM_FIELDS - {"enabled", "priority", "display_seconds", "media_width", "media_height", "midinsert_cooldown_minutes"}
 CONTENT_TYPES = {"bean", "event"}
 CATEGORIES = {"promotion", "store_event"}
 INSERT_PLACEMENTS = {"both", "fullscreen", "midinsert"}
@@ -22,6 +23,7 @@ DATABASE_FIELDS = (
     "name", "category", "content_type", "eyebrow", "title", "details", "callout", "footer",
     "image_url", "media_url", "media_type", "media_width", "media_height",
     "active_from", "active_until", "enabled", "priority", "display_seconds", "insert_placement",
+    "midinsert_size", "midinsert_cooldown_minutes",
 )
 
 
@@ -53,7 +55,7 @@ def _validated_item(payload: dict[str, Any], existing: dict[str, Any] | None = N
         "footer": "ASK THE BARISTA · WHILE AVAILABLE", "image_url": "", "media_url": "",
         "media_type": "image", "media_width": 0, "media_height": 0,
         "active_from": "", "active_until": "", "enabled": True, "priority": 0, "display_seconds": 20,
-        "insert_placement": "both",
+        "insert_placement": "both", "midinsert_size": "", "midinsert_cooldown_minutes": 30,
     }
     if existing:
         item.update({key: existing[key] for key in ITEM_FIELDS if key in existing})
@@ -78,6 +80,8 @@ def _validated_item(payload: dict[str, Any], existing: dict[str, Any] | None = N
         raise DisplayItemValidationError("invalid content type or category")
     if item["insert_placement"] not in INSERT_PLACEMENTS:
         raise DisplayItemValidationError("投放位置必须是曲末与中段、仅曲末全屏或仅左侧中段。")
+    if item["midinsert_size"] and item["midinsert_size"] not in VISUAL_SIZES:
+        raise DisplayItemValidationError("中段海报尺寸必须沿用全局设置或选择有效档位。")
     if item["media_type"] not in {"image", "video"}:
         raise DisplayItemValidationError("media_type must be image or video")
     if item["media_url"] and not item["media_url"].startswith(("/media/", "http://", "https://")):
@@ -97,7 +101,7 @@ def _validated_item(payload: dict[str, Any], existing: dict[str, Any] | None = N
         if not isinstance(payload["enabled"], bool):
             raise DisplayItemValidationError("enabled must be a boolean")
         item["enabled"] = payload["enabled"]
-    for field, minimum, maximum in (("priority", -100, 100), ("display_seconds", 3, 3600)):
+    for field, minimum, maximum in (("priority", -100, 100), ("display_seconds", 3, 3600), ("midinsert_cooldown_minutes", 0, 120)):
         if field in payload:
             value = payload[field]
             if isinstance(value, bool) or not isinstance(value, int) or not minimum <= value <= maximum:
@@ -136,8 +140,15 @@ class DisplayItemStore:
         with self._connect() as connection:
             connection.execute("BEGIN IMMEDIATE")
             old_columns = {row["name"] for row in connection.execute("PRAGMA table_info(display_items)")}
-            if old_columns and "insert_placement" not in old_columns:
-                suffix = ".pre-unified-v1.bak" if "media_url" not in old_columns else ".pre-insert-placement.bak"
+            if old_columns and not {"insert_placement", "midinsert_size", "midinsert_cooldown_minutes"} <= old_columns:
+                if "media_url" not in old_columns:
+                    suffix = ".pre-unified-v1.bak"
+                elif "insert_placement" not in old_columns:
+                    suffix = ".pre-insert-placement.bak"
+                elif "midinsert_size" not in old_columns:
+                    suffix = ".pre-midinsert-size.bak"
+                else:
+                    suffix = ".pre-item-cooldown.bak"
                 backup = self.database_path.with_name(self.database_path.name + suffix)
                 if not backup.exists():
                     temporary = backup.with_suffix(".bak.tmp")
@@ -165,6 +176,8 @@ class DisplayItemStore:
                 "media_width": "INTEGER NOT NULL DEFAULT 0", "media_height": "INTEGER NOT NULL DEFAULT 0",
                 "legacy_insert_id": "INTEGER", "migration_note": "TEXT NOT NULL DEFAULT ''",
                 "insert_placement": "TEXT NOT NULL DEFAULT 'both'",
+                "midinsert_size": "TEXT NOT NULL DEFAULT ''",
+                "midinsert_cooldown_minutes": "INTEGER NOT NULL DEFAULT 30",
             }
             for name, declaration in additions.items():
                 if name not in columns:

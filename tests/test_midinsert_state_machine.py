@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import unittest
+from unittest.mock import patch
 
 from app.state_store import StateStore
 
@@ -64,12 +65,66 @@ class MidInsertStateMachineTestCase(unittest.TestCase):
         self.assertFalse(store.snapshot()["display"]["midinsert_active"])
         store.close()
 
+    def test_replay_and_preview_do_not_suppress_new_automatic_play(self):
+        pool = [{**MEDIA[0], "midinsert_cooldown_minutes": 0, "insert_placement": "midinsert"}]
+        store = make_store(pool)
+        self.addCleanup(store.close)
+        self.assertTrue(play(store, "A", 120)["display"]["midinsert_active"])
+        store.finish_midinsert()
+        play(store, "B", 10)
+        self.assertTrue(play(store, "A", 120)["display"]["midinsert_active"])
+        store.finish_midinsert()
+        play(store, "C", 10)
+        store.preview_midinsert(pool[0])
+        store.update_display({"control_mode": "auto"})
+        self.assertTrue(play(store, "C", 120)["display"]["midinsert_active"])
+        store.finish_midinsert()
+        play(store, "C", 199)
+        play(store, "C", 0)
+        self.assertTrue(play(store, "C", 120)["display"]["midinsert_active"])
+
     def test_switch_off(self) -> None:
         store = make_store(MEDIA)
         store.update_config({"midinsert_enabled": False})
         play(store, "A", 120.0)
         self.assertFalse(store.snapshot()["display"]["midinsert_active"])
         store.close()
+
+    @patch("app.state_store.time.monotonic")
+    def test_each_item_has_its_own_cooldown(self, clock):
+        clock.return_value = 100
+        pool = [
+            {**MEDIA[0], "midinsert_cooldown_minutes": 30},
+            {**MEDIA[0], "id": 2, "media_url": "/media/b.png", "midinsert_cooldown_minutes": 1},
+        ]
+        store = make_store(pool)
+        self.addCleanup(store.close)
+        self.assertEqual(play(store, "A", 120)["display"]["midinsert_media_id"], 1)
+        store.finish_midinsert()
+        self.assertEqual(play(store, "B", 120)["display"]["midinsert_media_id"], 2)
+        store.finish_midinsert()
+        self.assertFalse(play(store, "C", 120)["display"]["midinsert_active"])
+        clock.return_value = 160
+        self.assertEqual(play(store, "C", 121)["display"]["midinsert_media_id"], 2)
+
+    @patch("app.state_store.time.monotonic")
+    def test_cooldown_is_shared_across_tracks_and_ignores_preview(self, clock) -> None:
+        clock.return_value = 100
+        store = make_store(MEDIA)
+        self.addCleanup(store.close)
+        self.assertTrue(play(store, "A", 120)["display"]["midinsert_active"])
+        clock.return_value = 105
+        store.finish_midinsert()
+        clock.return_value = 1899
+        self.assertFalse(play(store, "B", 120)["display"]["midinsert_active"])
+        self.assertTrue(store.preview_midinsert(MEDIA[0])["display"]["midinsert_active"])
+        store.update_display({"control_mode": "auto"})
+        self.assertFalse(play(store, "C", 120)["display"]["midinsert_active"])
+        clock.return_value = 1900
+        self.assertTrue(play(store, "C", 121)["display"]["midinsert_active"])
+        store.finish_midinsert()
+        store._display_item_provider = lambda: [{**MEDIA[0], "midinsert_cooldown_minutes": 0}]
+        self.assertTrue(play(store, "D", 120)["display"]["midinsert_active"])
 
     def test_dirty_duration_skipped(self) -> None:
         store = make_store(MEDIA)

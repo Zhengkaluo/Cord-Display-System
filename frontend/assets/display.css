@@ -120,12 +120,6 @@
   position: relative;
   display: grid;
   place-items: center;
-  background:
-    radial-gradient(circle at 28% 30%, rgba(239, 218, 175, 0.92), transparent 34%),
-    radial-gradient(circle at 70% 62%, rgba(94, 110, 73, 0.9), transparent 40%),
-    linear-gradient(145deg, #413e31, #8e7a5d 50%, #20241c);
-  background-position: center;
-  background-size: cover;
 }
 
 .visual-art img {
@@ -154,17 +148,8 @@
   box-shadow: 0 3vh 7vh rgba(4, 0, 0, 0.4);
 }
 
-.visual-art span {
-  border: 2px solid rgba(255, 255, 255, 0.72);
-  padding: 0.25em 0.32em 0.2em;
-  color: rgba(255, 255, 255, 0.9);
-  font-size: clamp(28px, 5vw, 88px);
-  font-weight: 700;
-  letter-spacing: 0.08em;
-}
-
-.visual-art.has-cover span {
-  display: none;
+.visual-art:not(.has-cover) {
+  background: #f1ebdb url("/media/CORD_-Logo_-_-_1024.png") center / contain no-repeat;
 }
 
 .music-copy {
@@ -198,7 +183,7 @@
 .music-logo {
   position: relative;
   flex: none;
-  width: clamp(64px, 9.2vw, 176px);
+  width: clamp(64px, min(11.7vw, 21vh), 224px);
   aspect-ratio: 170 / 77;
 }
 

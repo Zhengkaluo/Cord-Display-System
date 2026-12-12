@@ -360,7 +360,7 @@ class FlowRequestHandler(BaseHTTPRequestHandler):
                 except queue.Empty:
                     self.wfile.write(b": ping\n\n")
                     self.wfile.flush()
-        except (BrokenPipeError, ConnectionResetError):
+        except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
             pass
         finally:
             self.server.state_store.unsubscribe(subscriber)
@@ -535,17 +535,25 @@ def main() -> None:
     parser.add_argument("--poll-interval", default=2.0, type=float)
     parser.add_argument("--open", action="store_true", help="open display and admin pages")
     parser.add_argument("--keep-awake", action="store_true", help="move the mouse every five minutes on Windows")
-    parser.add_argument(
+    windows_service_action = parser.add_mutually_exclusive_group()
+    windows_service_action.add_argument(
         "--replace-running", action="store_true", help="stop the previous CORD service on the same local port on Windows",
     )
+    windows_service_action.add_argument(
+        "--stop", action="store_true", help="stop the local CORD service on Windows and exit",
+    )
     args = parser.parse_args()
-    if (args.keep_awake or args.replace_running) and sys.platform != "win32":
-        parser.error("--keep-awake and --replace-running are only available on Windows")
-    if args.replace_running:
+    if (args.keep_awake or args.replace_running or args.stop) and sys.platform != "win32":
+        parser.error("--keep-awake, --replace-running and --stop are only available on Windows")
+    if args.replace_running or args.stop:
         try:
-            stop_previous_server(args.port)
+            stopped = stop_previous_server(args.port)
         except (OSError, RuntimeError) as exc:
-            parser.exit(1, f"Could not restart CORD: {exc}\n")
+            action = "stop" if args.stop else "restart"
+            parser.exit(1, f"Could not {action} CORD: {exc}\n")
+        if args.stop:
+            print("CORD service stopped." if stopped else f"No CORD service is running on port {args.port}.")
+            return
 
     server = create_server(args.host, args.port)
     source = build_source(args.source)
